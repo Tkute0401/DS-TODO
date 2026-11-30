@@ -114,3 +114,60 @@ export interface ClientDeliverable {
   created_at: string;
   updated_at?: string;
 }
+
+export type WorkMode = 'OFFICE' | 'WFH';
+
+export interface OfficeLocationConfig {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  radius_m: number;
+  updated_by?: string | null;
+  updated_at: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  user_role?: UserRole;
+  user_designation?: string;
+  work_date: string; // YYYY-MM-DD in IST (Asia/Kolkata)
+  check_in_at: string; // ISO timestamp
+  checkin_lat: number;
+  checkin_lng: number;
+  checkin_work_mode: WorkMode;
+  checkin_distance_from_office_m?: number | null;
+  checkin_outside_office_geofence: boolean;
+  checkin_outside_geofence_reason?: string | null;
+  check_out_at?: string | null;
+  checkout_lat?: number | null;
+  checkout_lng?: number | null;
+  checkout_work_mode?: WorkMode | null;
+  checkout_distance_from_checkin_m?: number | null;
+  checkout_distance_from_office_m?: number | null;
+  is_location_mismatch: boolean;
+  location_mismatch_reason?: string | null;
+  is_manual_checkout: boolean;
+  missed_checkout_note?: string | null;
+  duration_minutes?: number | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface AttendanceMonthlyUserSummary {
+  user_id: string;
+  user_name: string;
+  user_role: UserRole;
+  user_designation: string;
+  total_days: number;
+  completed_days: number;
+  open_days: number;
+  total_minutes: number;
+  office_checkins: number;
+  wfh_checkins: number;
+  outside_geofence_count: number;
+  location_mismatch_count: number;
+  manual_checkout_count: number;
+}

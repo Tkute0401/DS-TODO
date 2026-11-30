@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { User, ThemeSkin, UserRole } from '@/types';
+import { User, ThemeSkin, UserRole, OfficeLocationConfig } from '@/types';
+import { playSound } from '@/lib/sound';
 import { 
   X, 
   User as UserIcon, 
@@ -21,12 +22,17 @@ import {
   Lock,
   Eye,
   EyeOff,
-  Edit3
+  Edit3,
+  MapPin,
+  Navigation,
+  Save
 } from 'lucide-react';
 
 interface SettingsDrawerProps {
   user: User;
   allUsers?: User[];
+  officeConfig?: OfficeLocationConfig | null;
+  onOfficeUpdated?: () => Promise<void>;
   onClose: () => void;
   onUpdateProfile: (updates: Partial<User & { password?: string }>) => Promise<void>;
   onAddUser: (data: {
@@ -45,6 +51,8 @@ interface SettingsDrawerProps {
 export function SettingsDrawer({
   user,
   allUsers = [],
+  officeConfig = null,
+  onOfficeUpdated,
   onClose,
   onUpdateProfile,
   onAddUser,
@@ -52,7 +60,7 @@ export function SettingsDrawer({
   onDeleteUser,
   onEditUser,
 }: SettingsDrawerProps) {
-  const [activeTab, setActiveTab] = useState<'profile' | 'workforce' | 'provision'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'workforce' | 'provision' | 'office'>('profile');
   
   // Profile state
   const [name, setName] = useState(user.name);
@@ -79,6 +87,125 @@ export function SettingsDrawer({
   const [searchQuery, setSearchQuery] = useState('');
   const [memberToDelete, setMemberToDelete] = useState<User | null>(null);
   const [processingUserId, setProcessingUserId] = useState<string | null>(null);
+
+  // Admin Office Geofence Coordinates state
+  const [draftOfficeLabel, setDraftOfficeLabel] = useState<string | null>(null);
+  const [draftOfficeLat, setDraftOfficeLat] = useState<string | null>(null);
+  const [draftOfficeLng, setDraftOfficeLng] = useState<string | null>(null);
+  const [isLocatingOffice, setIsLocatingOffice] = useState(false);
+  const [isSavingOffice, setIsSavingOffice] = useState(false);
+  const [officeMsg, setOfficeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const officeLabel = draftOfficeLabel ?? (officeConfig?.label || 'Main Office');
+  const officeLat = draftOfficeLat ?? (officeConfig ? String(officeConfig.lat) : '');
+  const officeLng = draftOfficeLng ?? (officeConfig ? String(officeConfig.lng) : '');
+
+  const handleUseCurrentGpsForOffice = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setOfficeMsg({ type: 'err', text: 'Browser geolocation is not supported.' });
+      return;
+    }
+    setIsLocatingOffice(true);
+    setOfficeMsg(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setDraftOfficeLat(pos.coords.latitude.toFixed(6));
+        setDraftOfficeLng(pos.coords.longitude.toFixed(6));
+        setIsLocatingOffice(false);
+      },
+      () => {
+        setOfficeMsg({
+          type: 'err',
+          text: 'Location permission denied or unavailable. Allow GPS or enter coordinates manually.',
+        });
+        setIsLocatingOffice(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
+  const handleSaveOffice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (user.role !== 'ADMIN' || isSavingOffice) return;
+
+    if (!officeLat.trim() || !officeLng.trim()) {
+      setOfficeMsg({ type: 'err', text: 'Please enter valid numeric Latitude and Longitude.' });
+      return;
+    }
+
+    const latNum = Number(officeLat);
+    const lngNum = Number(officeLng);
+    if (
+      !Number.isFinite(latNum) ||
+      !Number.isFinite(lngNum) ||
+      latNum < -90 ||
+      latNum > 90 ||
+      lngNum < -180 ||
+      lngNum > 180
+    ) {
+      setOfficeMsg({
+        type: 'err',
+        text: 'Latitude must be between -90 and 90, and Longitude between -180 and 180.',
+      });
+      return;
+    }
+
+    setIsSavingOffice(true);
+    setOfficeMsg(null);
+    try {
+      const res = await fetch('/api/attendance/office', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: officeLabel.trim() || 'Main Office',
+          lat: latNum,
+          lng: lngNum,
+          radius_m: 500,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOfficeMsg({ type: 'err', text: data.error || 'Failed to save office coordinates.' });
+        return;
+      }
+      playSound.pop(user.sound_enabled);
+      setDraftOfficeLabel(null);
+      setDraftOfficeLat(null);
+      setDraftOfficeLng(null);
+      setOfficeMsg({
+        type: 'ok',
+        text: `Office coordinates saved (${data.office.label} · 500m geofence).`,
+      });
+      if (onOfficeUpdated) await onOfficeUpdated();
+    } catch {
+      setOfficeMsg({ type: 'err', text: 'Network error saving office coordinates.' });
+    } finally {
+      setIsSavingOffice(false);
+    }
+  };
+
+  const handleClearOffice = async () => {
+    if (user.role !== 'ADMIN' || isSavingOffice) return;
+    setIsSavingOffice(true);
+    setOfficeMsg(null);
+    try {
+      const res = await fetch('/api/attendance/office', { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) {
+        setOfficeMsg({ type: 'err', text: data.error || 'Failed to clear office coordinates.' });
+        return;
+      }
+      setDraftOfficeLabel(null);
+      setDraftOfficeLat(null);
+      setDraftOfficeLng(null);
+      setOfficeMsg({ type: 'ok', text: 'Office coordinates cleared.' });
+      if (onOfficeUpdated) await onOfficeUpdated();
+    } catch {
+      setOfficeMsg({ type: 'err', text: 'Network error clearing office coordinates.' });
+    } finally {
+      setIsSavingOffice(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,6 +361,7 @@ export function SettingsDrawer({
         {user.role === 'ADMIN' && (
           <div style={{ 
             display: 'flex', 
+            flexWrap: 'wrap',
             background: 'var(--bg-secondary)', 
             padding: '3px', 
             borderRadius: '14px', 
@@ -305,6 +433,28 @@ export function SettingsDrawer({
             >
               <UserPlus size={14} />
               <span>+ Add User</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('office')}
+              style={{
+                flex: 1.05,
+                minHeight: '36px',
+                borderRadius: '11px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.35rem',
+                border: 'none',
+                background: activeTab === 'office' ? 'var(--bg-card)' : 'transparent',
+                color: activeTab === 'office' ? 'var(--accent-theme)' : 'var(--text-muted)',
+                boxShadow: activeTab === 'office' ? '0 2px 8px var(--clay-drop-shadow-soft)' : 'none',
+              }}
+            >
+              <MapPin size={14} />
+              <span>Office GPS</span>
             </button>
           </div>
         )}
@@ -827,6 +977,127 @@ export function SettingsDrawer({
                 }}
               >
                 {isAddingUser ? 'Adding...' : '+ Add to Workforce'}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* TAB 4: Admin Office Coordinates Configuration */}
+        {activeTab === 'office' && user.role === 'ADMIN' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div>
+                <h3 style={{ fontSize: '0.96rem', fontWeight: 750, display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--accent-theme)' }}>
+                  <MapPin size={16} />
+                  <span>Office Geofence Coordinates</span>
+                </h3>
+                <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: 1.4 }}>
+                  Employees selecting &ldquo;Office&rdquo; &gt;500m from these coordinates will be asked for a reason and flagged <strong>Outside Office Geofence</strong>.
+                </p>
+              </div>
+              {officeConfig ? (
+                <span className="pill-badge pill-badge-success tabular-numbers" style={{ fontSize: '0.7rem' }}>
+                  <CheckCircle2 size={12} />
+                  {officeConfig.lat.toFixed(4)}, {officeConfig.lng.toFixed(4)}
+                </span>
+              ) : (
+                <span className="pill-badge pill-badge-warning" style={{ fontSize: '0.7rem' }}>
+                  Not Configured
+                </span>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveOffice} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 650, color: 'var(--text-muted)', marginBottom: '0.3rem', display: 'block' }}>
+                  Office Label
+                </label>
+                <input
+                  type="text"
+                  value={officeLabel}
+                  onChange={(e) => setDraftOfficeLabel(e.target.value)}
+                  placeholder="Digital Supremacy HQ"
+                  style={{ width: '100%', padding: '0.6rem 0.85rem', borderRadius: '12px', background: 'var(--support-pill)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', fontSize: '0.86rem' }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.78rem', fontWeight: 650, color: 'var(--text-muted)', marginBottom: '0.3rem', display: 'block' }}>
+                    Latitude
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={officeLat}
+                    onChange={(e) => setDraftOfficeLat(e.target.value)}
+                    placeholder="e.g. 19.0760"
+                    className="tabular-numbers"
+                    style={{ width: '100%', padding: '0.6rem 0.85rem', borderRadius: '12px', background: 'var(--support-pill)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', fontSize: '0.86rem' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.78rem', fontWeight: 650, color: 'var(--text-muted)', marginBottom: '0.3rem', display: 'block' }}>
+                    Longitude
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={officeLng}
+                    onChange={(e) => setDraftOfficeLng(e.target.value)}
+                    placeholder="e.g. 72.8777"
+                    className="tabular-numbers"
+                    style={{ width: '100%', padding: '0.6rem 0.85rem', borderRadius: '12px', background: 'var(--support-pill)', border: '1px solid var(--border-subtle)', color: 'var(--text-main)', fontSize: '0.86rem' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handleUseCurrentGpsForOffice}
+                  disabled={isLocatingOffice}
+                  style={{ flex: 1, minHeight: '40px', padding: '0.45rem 0.85rem', borderRadius: '12px', fontSize: '0.8rem' }}
+                >
+                  <Navigation size={14} />
+                  <span>{isLocatingOffice ? 'Locating...' : 'Use Current GPS'}</span>
+                </button>
+                {officeConfig && (
+                  <button
+                    type="button"
+                    onClick={handleClearOffice}
+                    disabled={isSavingOffice}
+                    title="Clear Office Coordinates"
+                    style={{ minHeight: '40px', padding: '0.45rem 0.85rem', borderRadius: '12px', fontSize: '0.8rem', color: 'var(--accent-red)' }}
+                  >
+                    <Trash2 size={14} />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+
+              {officeMsg && (
+                <div
+                  style={{
+                    fontSize: '0.78rem',
+                    fontWeight: 650,
+                    color: officeMsg.type === 'ok' ? 'var(--accent-green)' : 'var(--accent-red)',
+                  }}
+                >
+                  {officeMsg.text}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSavingOffice}
+                className="btn-accent"
+                style={{ width: '100%', minHeight: '42px', borderRadius: '12px', fontSize: '0.86rem' }}
+              >
+                <Save size={15} />
+                <span>{isSavingOffice ? 'Saving...' : 'Save Office Coordinates (500m)'}</span>
               </button>
             </form>
           </div>

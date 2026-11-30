@@ -20,11 +20,14 @@ import {
   Edit3
 } from 'lucide-react';
 import { EmployeeHistoryModal } from './EmployeeHistoryModal';
+import { AttendanceReportPanel } from './AttendanceReportPanel';
 
 interface TeamBoardProps {
   currentUser: User;
   allUsers: User[];
   allTasks: Task[];
+  attendanceRefreshKey?: number;
+  showErrorToast?: (msg: string) => void;
   onOpenReviewModal: (task: Task) => void;
   onOpenAssignModal: (assigneeId: string) => void;
   onOpenBlockerModal: (task: Task) => void;
@@ -40,6 +43,8 @@ export function TeamBoard({
   currentUser,
   allUsers,
   allTasks,
+  attendanceRefreshKey = 0,
+  showErrorToast,
   onOpenReviewModal,
   onOpenAssignModal,
   onOpenBlockerModal,
@@ -970,7 +975,20 @@ export function TeamBoard({
         </div>
       )}
 
-      {/* 4. Employee Full History & Paginated Task Modal */}
+      {/* 4. Admin-Only Team Monthly Attendance Report */}
+      {currentUser.role === 'ADMIN' && (
+        <div style={{ marginTop: '0.25rem' }}>
+          <AttendanceReportPanel
+            currentUser={currentUser}
+            allUsers={allUsers}
+            mode="admin-team"
+            refreshKey={attendanceRefreshKey}
+            showErrorToast={showErrorToast || (() => {})}
+          />
+        </div>
+      )}
+
+      {/* 5. Employee Full History & Paginated Task Modal */}
       {historyMember && (
         <EmployeeHistoryModal
           member={historyMember}

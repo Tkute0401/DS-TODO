@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { User, Task, Blocker, NotificationItem, KudosType, BlockerType, ClientDeliverable, DeliverableStage, DeliverableType } from '@/types';
+import { User, Task, Blocker, NotificationItem, KudosType, BlockerType, ClientDeliverable, DeliverableStage, DeliverableType, AttendanceRecord, OfficeLocationConfig } from '@/types';
 import { Navbar } from '@/components/Navbar';
 import { BlockerAlertBanner } from '@/components/BlockerAlertBanner';
 import { TaskCreationBar } from '@/components/TaskCreationBar';
@@ -17,6 +17,7 @@ import { LoginForm } from '@/components/LoginForm';
 import { SubmitReviewModal } from '@/components/SubmitReviewModal';
 import { ClientDeliverablesBoard } from '@/components/ClientDeliverablesBoard';
 import { EditEmployeeModal } from '@/components/EditEmployeeModal';
+import { AttendancePOSWidget } from '@/components/AttendancePOSWidget';
 import { AlertCircle, CheckCircle2, Zap, AlertTriangle, ListTodo, ShieldAlert, ChevronDown, ChevronUp, Archive, Search, X } from 'lucide-react';
 import { playSound } from '@/lib/sound';
 
@@ -28,6 +29,10 @@ export default function App() {
   const [blockersOnMe, setBlockersOnMe] = useState<Blocker[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [viewMode, setViewMode] = useState<'my' | 'team' | 'clients'>('my');
+  const [todayAttendance, setTodayAttendance] = useState<AttendanceRecord | null>(null);
+  const [unclosedPriorAttendance, setUnclosedPriorAttendance] = useState<AttendanceRecord | null>(null);
+  const [officeConfig, setOfficeConfig] = useState<OfficeLocationConfig | null>(null);
+  const [attendanceRefreshKey, setAttendanceRefreshKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'BLOCKED' | 'REVIEW' | 'DONE'>('ALL');
@@ -99,12 +104,37 @@ export default function App() {
       const cRes = await fetch('/api/clients');
       const cData = await cRes.json();
       if (cData.clients) setClients(cData.clients);
+
+      // 6. Fetch Attendance POS status
+      const aRes = await fetch('/api/attendance/status');
+      if (aRes.ok) {
+        const aData = await aRes.json();
+        setTodayAttendance(aData.todayRecord || null);
+        setUnclosedPriorAttendance(aData.unclosedPriorRecord || null);
+        setOfficeConfig(aData.officeConfig || null);
+      }
     } catch {
       // Offline fallback
     } finally {
       setIsLoading(false);
     }
   }, [currentUser, viewMode]);
+
+  const fetchAttendanceStatus = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const aRes = await fetch('/api/attendance/status');
+      if (aRes.ok) {
+        const aData = await aRes.json();
+        setTodayAttendance(aData.todayRecord || null);
+        setUnclosedPriorAttendance(aData.unclosedPriorRecord || null);
+        setOfficeConfig(aData.officeConfig || null);
+        setAttendanceRefreshKey((k) => k + 1);
+      }
+    } catch {
+      // Offline fallback
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     fetchSession();
@@ -689,8 +719,9 @@ export default function App() {
       {/* 3. Main Workspace Container */}
       <main className="main-workspace-container" style={{ flex: 1, maxWidth: '1080px', width: '100%', margin: '0 auto', padding: '1.5rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         
-        {/* Today's Flow & Progress Strip */}
+        {/* Today's Flow & Progress Strip + Workspace Attendance POS */}
         {viewMode !== 'clients' && (
+          <>
           <section
             className="glass-panel"
             style={{
@@ -793,6 +824,17 @@ export default function App() {
               </div>
             </div>
           </section>
+
+          <AttendancePOSWidget
+            currentUser={currentUser}
+            todayRecord={todayAttendance}
+            unclosedPriorRecord={unclosedPriorAttendance}
+            officeConfig={officeConfig}
+            soundEnabled={currentUser.sound_enabled}
+            onRefresh={fetchAttendanceStatus}
+            showErrorToast={showErrorToast}
+          />
+          </>
         )}
 
         {/* VIEW 1: MY TASKS (Personal Isolated Focus) */}
@@ -1182,6 +1224,8 @@ export default function App() {
               currentUser={currentUser}
               allUsers={activeUsers}
               allTasks={tasks}
+              attendanceRefreshKey={attendanceRefreshKey}
+              showErrorToast={showErrorToast}
               onOpenReviewModal={setActiveReviewModalTask}
               onOpenAssignModal={(memberId) => {
                 setPreselectedAssigneeId(memberId);
@@ -1247,6 +1291,8 @@ export default function App() {
         <SettingsDrawer
           user={currentUser}
           allUsers={allUsers}
+          officeConfig={officeConfig}
+          onOfficeUpdated={fetchAttendanceStatus}
           onClose={() => setShowSettings(false)}
           onUpdateProfile={handleUpdateProfile}
           onAddUser={handleAddUser}

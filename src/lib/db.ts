@@ -1,5 +1,86 @@
 import { neon } from '@neondatabase/serverless';
-import { User, Task, Blocker, NotificationItem, KudosItem, ClientDeliverable, DeliverableType } from '@/types';
+import {
+  User,
+  Task,
+  Blocker,
+  NotificationItem,
+  KudosItem,
+  ClientDeliverable,
+  DeliverableType,
+  AttendanceRecord,
+  OfficeLocationConfig,
+} from '@/types';
+
+function toIsoString(val: unknown): string | null {
+  if (!val) return null;
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === 'string') {
+    const parsed = new Date(val);
+    return Number.isNaN(parsed.getTime()) ? val : parsed.toISOString();
+  }
+  return String(val);
+}
+
+function normalizeAttendanceRow(row: Record<string, unknown>): AttendanceRecord {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    user_name: row.user_name ? String(row.user_name) : undefined,
+    user_role: row.user_role ? (String(row.user_role) as AttendanceRecord['user_role']) : undefined,
+    user_designation: row.user_designation ? String(row.user_designation) : undefined,
+    work_date: String(row.work_date),
+    check_in_at: toIsoString(row.check_in_at) || new Date().toISOString(),
+    checkin_lat: Number(row.checkin_lat),
+    checkin_lng: Number(row.checkin_lng),
+    checkin_work_mode: String(row.checkin_work_mode) as AttendanceRecord['checkin_work_mode'],
+    checkin_distance_from_office_m:
+      row.checkin_distance_from_office_m !== null && row.checkin_distance_from_office_m !== undefined
+        ? Number(row.checkin_distance_from_office_m)
+        : null,
+    checkin_outside_office_geofence: Boolean(row.checkin_outside_office_geofence),
+    checkin_outside_geofence_reason: row.checkin_outside_geofence_reason
+      ? String(row.checkin_outside_geofence_reason)
+      : null,
+    check_out_at: toIsoString(row.check_out_at),
+    checkout_lat:
+      row.checkout_lat !== null && row.checkout_lat !== undefined ? Number(row.checkout_lat) : null,
+    checkout_lng:
+      row.checkout_lng !== null && row.checkout_lng !== undefined ? Number(row.checkout_lng) : null,
+    checkout_work_mode: row.checkout_work_mode
+      ? (String(row.checkout_work_mode) as AttendanceRecord['checkout_work_mode'])
+      : null,
+    checkout_distance_from_checkin_m:
+      row.checkout_distance_from_checkin_m !== null && row.checkout_distance_from_checkin_m !== undefined
+        ? Number(row.checkout_distance_from_checkin_m)
+        : null,
+    checkout_distance_from_office_m:
+      row.checkout_distance_from_office_m !== null && row.checkout_distance_from_office_m !== undefined
+        ? Number(row.checkout_distance_from_office_m)
+        : null,
+    is_location_mismatch: Boolean(row.is_location_mismatch),
+    location_mismatch_reason: row.location_mismatch_reason ? String(row.location_mismatch_reason) : null,
+    is_manual_checkout: Boolean(row.is_manual_checkout),
+    missed_checkout_note: row.missed_checkout_note ? String(row.missed_checkout_note) : null,
+    duration_minutes:
+      row.duration_minutes !== null && row.duration_minutes !== undefined
+        ? Number(row.duration_minutes)
+        : null,
+    created_at: toIsoString(row.created_at) || new Date().toISOString(),
+    updated_at: toIsoString(row.updated_at) || undefined,
+  };
+}
+
+function normalizeOfficeRow(row: Record<string, unknown>): OfficeLocationConfig {
+  return {
+    id: String(row.id),
+    label: String(row.label || 'Main Office'),
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    radius_m: Number(row.radius_m || 500),
+    updated_by: row.updated_by ? String(row.updated_by) : null,
+    updated_at: toIsoString(row.updated_at) || new Date().toISOString(),
+  };
+}
 
 // Initial seed administrator (Tanmay Kute)
 const SEED_USERS: (User & { password_hash: string })[] = [
@@ -26,13 +107,15 @@ const SEED_USERS: (User & { password_hash: string })[] = [
 const SEED_TASKS: Task[] = [];
 
 // In-Memory Database Class
-class InMemoryDB {
+export class InMemoryDB {
   users = [...SEED_USERS];
   tasks = [...SEED_TASKS];
   blockers: Blocker[] = [];
   notifications: NotificationItem[] = [];
   kudos: KudosItem[] = [];
   clientDeliverables: ClientDeliverable[] = [];
+  officeConfig: OfficeLocationConfig | null = null;
+  attendanceRecords: AttendanceRecord[] = [];
 
   async getUserByEmail(email: string, includeInactive = false) {
     return this.users.find((u) => u.email.toLowerCase() === email.toLowerCase() && (includeInactive || u.is_active));
@@ -64,6 +147,7 @@ class InMemoryDB {
     const idx = this.users.findIndex((u) => u.id === id);
     if (idx !== -1) {
       this.users.splice(idx, 1);
+      this.attendanceRecords = this.attendanceRecords.filter((a) => a.user_id !== id);
       return true;
     }
     return false;
@@ -325,12 +409,90 @@ class InMemoryDB {
       return true;
     }
   }
+
+  async getOfficeLocationConfig(): Promise<OfficeLocationConfig | null> {
+    return this.officeConfig ? { ...this.officeConfig } : null;
+  }
+
+  async upsertOfficeLocationConfig(config: OfficeLocationConfig): Promise<OfficeLocationConfig> {
+    this.officeConfig = { ...config, updated_at: new Date().toISOString() };
+    return { ...this.officeConfig };
+  }
+
+  async clearOfficeLocationConfig(): Promise<boolean> {
+    this.officeConfig = null;
+    return true;
+  }
+
+  private enrichAttendance(record: AttendanceRecord): AttendanceRecord {
+    const u = this.users.find((user) => user.id === record.user_id);
+    return {
+      ...record,
+      user_name: u?.name || record.user_name || 'Unknown',
+      user_role: u?.role || record.user_role,
+      user_designation: u?.designation || record.user_designation || '',
+    };
+  }
+
+  async getAttendanceById(id: string): Promise<AttendanceRecord | null> {
+    const found = this.attendanceRecords.find((r) => r.id === id);
+    return found ? this.enrichAttendance(found) : null;
+  }
+
+  async getAttendanceForUserOnDate(userId: string, workDate: string): Promise<AttendanceRecord | null> {
+    const found = this.attendanceRecords.find((r) => r.user_id === userId && r.work_date === workDate);
+    return found ? this.enrichAttendance(found) : null;
+  }
+
+  async getUnclosedPriorAttendance(userId: string, todayDate: string): Promise<AttendanceRecord | null> {
+    const matches = this.attendanceRecords
+      .filter((r) => r.user_id === userId && r.work_date < todayDate && !r.check_out_at)
+      .sort((a, b) => b.work_date.localeCompare(a.work_date));
+    return matches[0] ? this.enrichAttendance(matches[0]) : null;
+  }
+
+  async createAttendanceRecord(record: AttendanceRecord): Promise<AttendanceRecord> {
+    const exists = this.attendanceRecords.some(
+      (r) => r.user_id === record.user_id && r.work_date === record.work_date
+    );
+    if (exists) {
+      const err = new Error('Duplicate attendance shift for this date') as Error & { code?: string };
+      err.code = '23505';
+      throw err;
+    }
+    this.attendanceRecords.unshift(record);
+    return this.enrichAttendance(record);
+  }
+
+  async updateAttendanceRecord(id: string, updates: Partial<AttendanceRecord>): Promise<AttendanceRecord | null> {
+    const idx = this.attendanceRecords.findIndex((r) => r.id === id);
+    if (idx === -1) return null;
+    this.attendanceRecords[idx] = {
+      ...this.attendanceRecords[idx],
+      ...updates,
+      updated_at: new Date().toISOString(),
+    };
+    return this.enrichAttendance(this.attendanceRecords[idx]);
+  }
+
+  async getAttendanceReport(month: string, userId?: string): Promise<AttendanceRecord[]> {
+    const prefix = `${month}-`;
+    return this.attendanceRecords
+      .filter((r) => r.work_date.startsWith(prefix) && (!userId || r.user_id === userId))
+      .map((r) => this.enrichAttendance(r))
+      .sort((a, b) => {
+        const dateCmp = b.work_date.localeCompare(a.work_date);
+        if (dateCmp !== 0) return dateCmp;
+        return b.check_in_at.localeCompare(a.check_in_at);
+      });
+  }
 }
 
 // Neon Postgres Database Adapter Class
 class NeonDB {
   private sql: ReturnType<typeof neon>;
   private schemaInitialized = false;
+  private schemaPromise: Promise<void> | null = null;
 
   constructor(connectionString: string) {
     this.sql = neon(connectionString);
@@ -338,6 +500,16 @@ class NeonDB {
 
   private async ensureSchema() {
     if (this.schemaInitialized) return;
+    if (!this.schemaPromise) {
+      this.schemaPromise = this.runSchemaInit().catch((err) => {
+        this.schemaPromise = null;
+        throw err;
+      });
+    }
+    await this.schemaPromise;
+  }
+
+  private async runSchemaInit() {
     try {
       // Create tables if not exists
       await this.sql`
@@ -446,6 +618,51 @@ class NeonDB {
         );
       `;
 
+      await this.sql`
+        CREATE TABLE IF NOT EXISTS office_settings (
+          id TEXT PRIMARY KEY,
+          label TEXT NOT NULL DEFAULT 'Main Office',
+          lat DOUBLE PRECISION NOT NULL,
+          lng DOUBLE PRECISION NOT NULL,
+          radius_m INTEGER NOT NULL DEFAULT 500,
+          updated_by TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `;
+
+      await this.sql`
+        CREATE TABLE IF NOT EXISTS attendance_records (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          work_date TEXT NOT NULL,
+          check_in_at TIMESTAMPTZ NOT NULL,
+          checkin_lat DOUBLE PRECISION NOT NULL,
+          checkin_lng DOUBLE PRECISION NOT NULL,
+          checkin_work_mode TEXT NOT NULL,
+          checkin_distance_from_office_m DOUBLE PRECISION,
+          checkin_outside_office_geofence BOOLEAN NOT NULL DEFAULT false,
+          checkin_outside_geofence_reason TEXT,
+          check_out_at TIMESTAMPTZ,
+          checkout_lat DOUBLE PRECISION,
+          checkout_lng DOUBLE PRECISION,
+          checkout_work_mode TEXT,
+          checkout_distance_from_checkin_m DOUBLE PRECISION,
+          checkout_distance_from_office_m DOUBLE PRECISION,
+          is_location_mismatch BOOLEAN NOT NULL DEFAULT false,
+          location_mismatch_reason TEXT,
+          is_manual_checkout BOOLEAN NOT NULL DEFAULT false,
+          missed_checkout_note TEXT,
+          duration_minutes INTEGER,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, work_date)
+        );
+      `;
+
+      await this.sql`ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS checkin_outside_geofence_reason TEXT;`;
+      await this.sql`CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance_records (user_id, work_date);`;
+      await this.sql`CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance_records (work_date);`;
+
       // Seed initial admin if users table is empty
       const existing = (await this.sql`SELECT COUNT(*)::int AS count FROM users;`) as unknown as { count: number }[];
       if (existing[0]?.count === 0) {
@@ -460,6 +677,7 @@ class NeonDB {
       this.schemaInitialized = true;
     } catch (e) {
       console.error('Neon schema initialization error:', e);
+      throw e;
     }
   }
 
@@ -520,6 +738,7 @@ class NeonDB {
 
   async deleteUser(id: string) {
     await this.ensureSchema();
+    await this.sql`DELETE FROM attendance_records WHERE user_id = ${id};`;
     await this.sql`DELETE FROM kudos WHERE from_user_id = ${id} OR to_user_id = ${id};`;
     await this.sql`DELETE FROM notifications WHERE user_id = ${id} OR actor_id = ${id};`;
     await this.sql`DELETE FROM blockers WHERE blocking_user_id = ${id} OR task_id IN (SELECT id FROM tasks WHERE assignee_id = ${id} OR creator_id = ${id});`;
@@ -902,6 +1121,145 @@ class NeonDB {
       await this.sql`UPDATE client_deliverables SET is_active = false, updated_at = NOW() WHERE id = ${id};`;
       return true;
     }
+  }
+
+  async getOfficeLocationConfig(): Promise<OfficeLocationConfig | null> {
+    await this.ensureSchema();
+    const rows = (await this.sql`
+      SELECT * FROM office_settings WHERE id = 'default' LIMIT 1;
+    `) as unknown as Record<string, unknown>[];
+    return rows[0] ? normalizeOfficeRow(rows[0]) : null;
+  }
+
+  async upsertOfficeLocationConfig(config: OfficeLocationConfig): Promise<OfficeLocationConfig> {
+    await this.ensureSchema();
+    await this.sql`
+      INSERT INTO office_settings (id, label, lat, lng, radius_m, updated_by, updated_at)
+      VALUES ('default', ${config.label}, ${config.lat}, ${config.lng}, ${config.radius_m || 500}, ${config.updated_by || null}, NOW())
+      ON CONFLICT (id) DO UPDATE SET
+        label = EXCLUDED.label,
+        lat = EXCLUDED.lat,
+        lng = EXCLUDED.lng,
+        radius_m = EXCLUDED.radius_m,
+        updated_by = EXCLUDED.updated_by,
+        updated_at = NOW();
+    `;
+    const saved = await this.getOfficeLocationConfig();
+    return saved!;
+  }
+
+  async clearOfficeLocationConfig(): Promise<boolean> {
+    await this.ensureSchema();
+    await this.sql`DELETE FROM office_settings WHERE id = 'default';`;
+    return true;
+  }
+
+  async getAttendanceById(id: string): Promise<AttendanceRecord | null> {
+    await this.ensureSchema();
+    const rows = (await this.sql`
+      SELECT a.*, u.name as user_name, u.role as user_role, u.designation as user_designation
+      FROM attendance_records a
+      LEFT JOIN users u ON a.user_id = u.id
+      WHERE a.id = ${id}
+      LIMIT 1;
+    `) as unknown as Record<string, unknown>[];
+    return rows[0] ? normalizeAttendanceRow(rows[0]) : null;
+  }
+
+  async getAttendanceForUserOnDate(userId: string, workDate: string): Promise<AttendanceRecord | null> {
+    await this.ensureSchema();
+    const rows = (await this.sql`
+      SELECT a.*, u.name as user_name, u.role as user_role, u.designation as user_designation
+      FROM attendance_records a
+      LEFT JOIN users u ON a.user_id = u.id
+      WHERE a.user_id = ${userId} AND a.work_date = ${workDate}
+      LIMIT 1;
+    `) as unknown as Record<string, unknown>[];
+    return rows[0] ? normalizeAttendanceRow(rows[0]) : null;
+  }
+
+  async getUnclosedPriorAttendance(userId: string, todayDate: string): Promise<AttendanceRecord | null> {
+    await this.ensureSchema();
+    const rows = (await this.sql`
+      SELECT a.*, u.name as user_name, u.role as user_role, u.designation as user_designation
+      FROM attendance_records a
+      LEFT JOIN users u ON a.user_id = u.id
+      WHERE a.user_id = ${userId} AND a.work_date < ${todayDate} AND a.check_out_at IS NULL
+      ORDER BY a.work_date DESC
+      LIMIT 1;
+    `) as unknown as Record<string, unknown>[];
+    return rows[0] ? normalizeAttendanceRow(rows[0]) : null;
+  }
+
+  async createAttendanceRecord(record: AttendanceRecord): Promise<AttendanceRecord> {
+    await this.ensureSchema();
+    await this.sql`
+      INSERT INTO attendance_records (
+        id, user_id, work_date, check_in_at, checkin_lat, checkin_lng, checkin_work_mode,
+        checkin_distance_from_office_m, checkin_outside_office_geofence, checkin_outside_geofence_reason,
+        check_out_at, checkout_lat, checkout_lng, checkout_work_mode,
+        checkout_distance_from_checkin_m, checkout_distance_from_office_m,
+        is_location_mismatch, location_mismatch_reason, is_manual_checkout,
+        missed_checkout_note, duration_minutes
+      ) VALUES (
+        ${record.id}, ${record.user_id}, ${record.work_date}, ${new Date(record.check_in_at)},
+        ${record.checkin_lat}, ${record.checkin_lng}, ${record.checkin_work_mode},
+        ${record.checkin_distance_from_office_m ?? null}, ${Boolean(record.checkin_outside_office_geofence)},
+        ${record.checkin_outside_geofence_reason || null},
+        ${record.check_out_at ? new Date(record.check_out_at) : null},
+        ${record.checkout_lat ?? null}, ${record.checkout_lng ?? null}, ${record.checkout_work_mode || null},
+        ${record.checkout_distance_from_checkin_m ?? null}, ${record.checkout_distance_from_office_m ?? null},
+        ${Boolean(record.is_location_mismatch)}, ${record.location_mismatch_reason || null},
+        ${Boolean(record.is_manual_checkout)}, ${record.missed_checkout_note || null},
+        ${record.duration_minutes ?? null}
+      );
+    `;
+    return (await this.getAttendanceById(record.id))!;
+  }
+
+  async updateAttendanceRecord(id: string, updates: Partial<AttendanceRecord>): Promise<AttendanceRecord | null> {
+    await this.ensureSchema();
+    const current = await this.getAttendanceById(id);
+    if (!current) return null;
+    const merged = { ...current, ...updates };
+    await this.sql`
+      UPDATE attendance_records SET
+        check_out_at = ${merged.check_out_at ? new Date(merged.check_out_at) : null},
+        checkout_lat = ${merged.checkout_lat ?? null},
+        checkout_lng = ${merged.checkout_lng ?? null},
+        checkout_work_mode = ${merged.checkout_work_mode || null},
+        checkout_distance_from_checkin_m = ${merged.checkout_distance_from_checkin_m ?? null},
+        checkout_distance_from_office_m = ${merged.checkout_distance_from_office_m ?? null},
+        is_location_mismatch = ${Boolean(merged.is_location_mismatch)},
+        location_mismatch_reason = ${merged.location_mismatch_reason || null},
+        is_manual_checkout = ${Boolean(merged.is_manual_checkout)},
+        missed_checkout_note = ${merged.missed_checkout_note || null},
+        duration_minutes = ${merged.duration_minutes ?? null},
+        updated_at = NOW()
+      WHERE id = ${id};
+    `;
+    return await this.getAttendanceById(id);
+  }
+
+  async getAttendanceReport(month: string, userId?: string): Promise<AttendanceRecord[]> {
+    await this.ensureSchema();
+    const pattern = `${month}-%`;
+    const rows = userId
+      ? ((await this.sql`
+          SELECT a.*, u.name as user_name, u.role as user_role, u.designation as user_designation
+          FROM attendance_records a
+          LEFT JOIN users u ON a.user_id = u.id
+          WHERE a.work_date LIKE ${pattern} AND a.user_id = ${userId}
+          ORDER BY a.work_date DESC, a.check_in_at DESC;
+        `) as unknown as Record<string, unknown>[])
+      : ((await this.sql`
+          SELECT a.*, u.name as user_name, u.role as user_role, u.designation as user_designation
+          FROM attendance_records a
+          LEFT JOIN users u ON a.user_id = u.id
+          WHERE a.work_date LIKE ${pattern}
+          ORDER BY a.work_date DESC, a.check_in_at DESC;
+        `) as unknown as Record<string, unknown>[]);
+    return rows.map((r) => normalizeAttendanceRow(r));
   }
 }
 
