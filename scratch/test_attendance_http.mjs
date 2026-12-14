@@ -313,7 +313,120 @@ async function run() {
   assert.equal(officeAfterDel.data.office, null);
   console.log('PASS [11]: Office config DELETE restricted to ADMIN and clears coordinates.');
 
-  console.log('=== ALL HTTP E2E ATTENDANCE TESTS PASSED! ===');
+  // 13. Manager vs Admin task visibility & assignment
+  const adminSelfTask = await api('/api/tasks', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ title: 'Admin Secret Task', assignee_id: admin.user.id, due_date: '2026-12-15' }),
+  });
+  assert.equal(adminSelfTask.status, 200);
+
+  const adminAssignedEmpTask = await api('/api/tasks', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ title: 'Admin Assigned To Employee', assignee_id: employee.user.id, due_date: '2026-12-15' }),
+  });
+  assert.equal(adminAssignedEmpTask.status, 200);
+
+  const mgrAssignedTask = await api('/api/tasks', {
+    method: 'POST',
+    headers: mgrHeaders,
+    body: JSON.stringify({ title: 'Manager Assigned To Employee', assignee_id: employee.user.id, due_date: '2026-12-15' }),
+  });
+  assert.equal(mgrAssignedTask.status, 200);
+
+  const mgrAssignedToAdmin = await api('/api/tasks', {
+    method: 'POST',
+    headers: mgrHeaders,
+    body: JSON.stringify({ title: 'Manager Assigned To Admin', assignee_id: admin.user.id, due_date: '2026-12-15' }),
+  });
+  assert.equal(mgrAssignedToAdmin.status, 200);
+
+  const mgrBoardTasks = await api('/api/tasks?view=all', { headers: mgrHeaders });
+  assert.equal(mgrBoardTasks.status, 200);
+  const mgrTaskIds = new Set(mgrBoardTasks.data.tasks.map((t) => t.id));
+  assert.equal(mgrTaskIds.has(adminSelfTask.data.task.id), false, 'Manager must NOT see Admin self-task');
+  assert.equal(mgrTaskIds.has(adminAssignedEmpTask.data.task.id), false, 'Manager must NOT see task added by Admin');
+  assert.equal(mgrTaskIds.has(mgrAssignedTask.data.task.id), true, 'Manager MUST see task assigned by Manager');
+  assert.equal(mgrTaskIds.has(mgrAssignedToAdmin.data.task.id), true, 'Manager MUST see task Manager assigned to Admin');
+
+  const mgrPatchAdminTask = await api(`/api/tasks/${adminSelfTask.data.task.id}`, {
+    method: 'PATCH',
+    headers: mgrHeaders,
+    body: JSON.stringify({ status: 'DONE' }),
+  });
+  assert.equal(mgrPatchAdminTask.status, 403);
+  console.log('PASS [12]: Manager vs Admin task visibility & authorization verified.');
+
+  // 14. Leave Applications API, Working Days, Privacy, and Admin Month-Wise Report
+  const unauthLeaves = await api('/api/leaves?month=2026-12');
+  assert.equal(unauthLeaves.status, 401);
+
+  // Sunday-only leave rejected (Dec 13, 2026 is Sunday)
+  const sundayLeave = await api('/api/leaves', {
+    method: 'POST',
+    headers: empHeaders,
+    body: JSON.stringify({
+      leave_type: 'MEDICAL',
+      start_date: '2026-12-13',
+      end_date: '2026-12-13',
+      reason: 'Sunday test',
+    }),
+  });
+  assert.equal(sundayLeave.status, 400);
+
+  // Valid Medical leave Dec 12..14 (Sat+Mon = 2 working days, Sun skipped)
+  const applyLeave = await api('/api/leaves', {
+    method: 'POST',
+    headers: empHeaders,
+    body: JSON.stringify({
+      leave_type: 'MEDICAL',
+      start_date: '2026-12-12',
+      end_date: '2026-12-14',
+      reason: 'Doctor checkup',
+    }),
+  });
+  assert.equal(applyLeave.status, 200);
+  assert.equal(applyLeave.data.application.days_count, 2);
+  assert.equal(applyLeave.data.application.status, 'PENDING');
+
+  // Manager / Employee cannot approve leaves (403)
+  const mgrApprove = await api(`/api/leaves/${applyLeave.data.application.id}`, {
+    method: 'PATCH',
+    headers: mgrHeaders,
+    body: JSON.stringify({ status: 'APPROVED' }),
+  });
+  assert.equal(mgrApprove.status, 403);
+
+  // Manager / Employee cannot query other users' leave & half-day reports (403)
+  const mgrOtherLeaves = await api(`/api/leaves?month=2026-12&userId=${employee.user.id}`, { headers: mgrHeaders });
+  assert.equal(mgrOtherLeaves.status, 403);
+
+  const mgrOwnLeaves = await api('/api/leaves?month=2026-12', { headers: mgrHeaders });
+  assert.equal(mgrOwnLeaves.status, 200);
+  assert.equal(mgrOwnLeaves.data.isAdminView, false);
+  assert.deepEqual(mgrOwnLeaves.data.monthInfo, { month: '2026-12', total_days: 31, sundays_count: 4, working_days: 27 });
+  assert.equal(mgrOwnLeaves.data.applications.length, 0);
+
+  // Admin approves Employee leave and views all-employee month-wise report
+  const adminApprove = await api(`/api/leaves/${applyLeave.data.application.id}`, {
+    method: 'PATCH',
+    headers: adminHeaders,
+    body: JSON.stringify({ status: 'APPROVED', review_note: 'Get well soon' }),
+  });
+  assert.equal(adminApprove.status, 200);
+  assert.equal(adminApprove.data.application.status, 'APPROVED');
+
+  const adminLeaves = await api('/api/leaves?month=2026-12', { headers: adminHeaders });
+  assert.equal(adminLeaves.status, 200);
+  assert.equal(adminLeaves.data.isAdminView, true);
+  assert.equal(adminLeaves.data.summaries.length, 3); // Admin + Manager + Employee
+  const riyaSummary = adminLeaves.data.summaries.find((s) => s.user_id === employee.user.id);
+  assert.equal(riyaSummary.medical_used, 2);
+  assert.equal(riyaSummary.medical_remaining, 0);
+  console.log('PASS [13]: Leave Applications, Privacy (Admin-only team / self-only), and Month-Wise Report verified.');
+
+  console.log('=== ALL HTTP E2E ATTENDANCE & LEAVE TESTS PASSED! ===');
 }
 
 run().catch((err) => {

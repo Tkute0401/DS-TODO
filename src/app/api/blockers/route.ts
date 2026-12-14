@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { canUserAccessTask } from '@/lib/attendance-utils';
 import { Blocker } from '@/types';
 
 export async function GET() {
@@ -31,6 +32,9 @@ export async function POST(req: Request) {
     const task = await db.getTaskById(task_id);
     if (!task) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 });
+    }
+    if (!canUserAccessTask(user, task)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const newBlocker: Blocker = {

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { canUserAccessTask } from '@/lib/attendance-utils';
 import { Task } from '@/types';
 
 export async function GET(req: Request) {
@@ -18,8 +19,13 @@ export async function GET(req: Request) {
     return NextResponse.json({ tasks });
   }
 
-  // Managers and Admins can see the global board
+  // Admins see the global board; Managers see everything except Admin tasks
   const tasks = await db.getAllTasks();
+  if (user.role === 'MANAGER') {
+    return NextResponse.json({
+      tasks: tasks.filter((t) => canUserAccessTask(user, t)),
+    });
+  }
   return NextResponse.json({ tasks });
 }
 

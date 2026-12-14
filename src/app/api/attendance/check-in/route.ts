@@ -5,6 +5,7 @@ import {
   calculateHaversineDistanceMeters,
   GEOFENCE_THRESHOLD_METERS,
   getISTDateString,
+  isLateCheckInIST,
   parseValidLatLng,
 } from '@/lib/attendance-utils';
 import { AttendanceRecord, WorkMode } from '@/types';
@@ -112,6 +113,7 @@ export async function POST(req: Request) {
       checkin_outside_geofence_reason: cleanOutsideReason,
       is_location_mismatch: false,
       is_manual_checkout: false,
+      is_half_day: isLateCheckInIST(nowIso),
       created_at: nowIso,
     };
 

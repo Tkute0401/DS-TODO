@@ -697,6 +697,12 @@ export function AttendancePOSWidget({
                       Outside Office Geofence
                     </span>
                   )}
+                  {todayRecord.is_half_day && (
+                    <span className="pill-badge pill-badge-warning" style={{ fontSize: '0.72rem', padding: '0.15rem 0.55rem' }}>
+                      <Clock size={11} />
+                      Half Day (&gt;10:30 AM)
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '3px' }}>
                   {istTodayLabel} &bull; Check-out requires GPS verification (&gt;500m difference prompts for reason &amp; mode).
@@ -781,6 +787,11 @@ export function AttendancePOSWidget({
                   {todayRecord.is_location_mismatch && (
                     <span className="pill-badge pill-badge-urgent" style={{ fontSize: '0.72rem', padding: '0.15rem 0.55rem' }}>
                       Location Mismatch
+                    </span>
+                  )}
+                  {todayRecord.is_half_day && (
+                    <span className="pill-badge pill-badge-warning" style={{ fontSize: '0.72rem', padding: '0.15rem 0.55rem' }}>
+                      Half Day (&gt;10:30 AM)
                     </span>
                   )}
                 </div>

@@ -315,7 +315,14 @@ export function TeamBoard({
         </h3>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '1rem' }}>
-          {allUsers.map((member) => {
+          {allUsers
+            .filter((member) => {
+              if (currentUser.role !== 'MANAGER') return true;
+              if (member.role !== 'ADMIN') return true;
+              // For Managers, hide Admin member cards unless there are tasks explicitly assigned by this Manager
+              return allTasks.some((t) => t.assignee_id === member.id);
+            })
+            .map((member) => {
             const memberTasks = allTasks.filter((t) => t.assignee_id === member.id);
             const inProgressTasks = memberTasks.filter((t) => t.status === 'IN_PROGRESS' && !t.active_blocker);
             const blockedTasks = memberTasks.filter((t) => Boolean(t.active_blocker));

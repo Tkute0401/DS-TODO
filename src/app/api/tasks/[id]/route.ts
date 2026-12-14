@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { canUserAccessTask } from '@/lib/attendance-utils';
 import { TaskStatus } from '@/types';
 
 export async function PATCH(
@@ -18,8 +19,8 @@ export async function PATCH(
     return NextResponse.json({ error: 'Task not found' }, { status: 404 });
   }
 
-  // Permission check: An employee can only update tasks assigned to them
-  if (user.role === 'EMPLOYEE' && task.assignee_id !== user.id) {
+  // Permission check: Employees can only update tasks assigned to them; Managers cannot modify hidden Admin tasks
+  if (!canUserAccessTask(user, task)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -299,7 +300,10 @@ export async function DELETE(
     return NextResponse.json({ error: 'Task not found' }, { status: 404 });
   }
 
-  // Anti-cheating guard: Employees cannot delete tasks assigned by a manager
+  // Anti-cheating guard: Employees cannot delete tasks assigned by a manager; Managers cannot delete Admin tasks
+  if (!canUserAccessTask(user, task)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
   if (user.role === 'EMPLOYEE' && task.creator_id !== user.id) {
     return NextResponse.json(
       { error: 'You cannot delete tasks assigned to you by a manager' },

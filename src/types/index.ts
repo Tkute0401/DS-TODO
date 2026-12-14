@@ -14,7 +14,9 @@ export type NotificationType =
   | 'NEEDS_REVIEW'
   | 'REVIEW_APPROVED'
   | 'REVIEW_REVISION'
-  | 'GENTLE_NUDGE';
+  | 'GENTLE_NUDGE'
+  | 'LEAVE_REQUESTED'
+  | 'LEAVE_STATUS';
 
 export interface User {
   id: string;
@@ -42,6 +44,7 @@ export interface Task {
   creator_role?: UserRole;
   assignee_id: string;
   assignee_name?: string;
+  assignee_role?: UserRole;
   assignee_designation?: string;
   reviewer_id?: string;
   reviewer_name?: string;
@@ -152,6 +155,7 @@ export interface AttendanceRecord {
   is_manual_checkout: boolean;
   missed_checkout_note?: string | null;
   duration_minutes?: number | null;
+  is_half_day?: boolean;
   created_at: string;
   updated_at?: string;
 }
@@ -170,4 +174,56 @@ export interface AttendanceMonthlyUserSummary {
   outside_geofence_count: number;
   location_mismatch_count: number;
   manual_checkout_count: number;
+  late_half_days: number;
+}
+
+export type LeaveType = 'MEDICAL' | 'PERSONAL';
+export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface LeaveApplication {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  user_role?: UserRole;
+  user_designation?: string;
+  leave_type: LeaveType;
+  start_date: string; // YYYY-MM-DD
+  end_date: string; // YYYY-MM-DD
+  days_count: number; // Working days (excluding Sundays)
+  reason: string;
+  status: LeaveStatus;
+  reviewed_by?: string | null;
+  reviewer_name?: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface MonthWorkingDaysInfo {
+  month: string; // YYYY-MM
+  total_days: number;
+  sundays_count: number;
+  working_days: number;
+}
+
+export interface LeaveMonthlyEmployeeSummary {
+  user_id: string;
+  user_name: string;
+  user_role: UserRole;
+  user_designation: string;
+  is_active: boolean;
+  attendance_days: number;
+  late_half_days: number;
+  paid_half_days_used: number;
+  paid_half_days_remaining: number;
+  unpaid_half_days: number;
+  medical_used: number;
+  medical_remaining: number;
+  medical_excess: number;
+  personal_used: number;
+  personal_remaining: number;
+  personal_excess: number;
+  pending_leave_days: number;
+  unpaid_deduction_days: number;
 }

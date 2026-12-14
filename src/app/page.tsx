@@ -18,6 +18,7 @@ import { SubmitReviewModal } from '@/components/SubmitReviewModal';
 import { ClientDeliverablesBoard } from '@/components/ClientDeliverablesBoard';
 import { EditEmployeeModal } from '@/components/EditEmployeeModal';
 import { AttendancePOSWidget } from '@/components/AttendancePOSWidget';
+import { LeaveApplicationsBoard } from '@/components/LeaveApplicationsBoard';
 import { AlertCircle, CheckCircle2, Zap, AlertTriangle, ListTodo, ShieldAlert, ChevronDown, ChevronUp, Archive, Search, X } from 'lucide-react';
 import { playSound } from '@/lib/sound';
 
@@ -28,7 +29,7 @@ export default function App() {
   const [clients, setClients] = useState<ClientDeliverable[]>([]);
   const [blockersOnMe, setBlockersOnMe] = useState<Blocker[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [viewMode, setViewMode] = useState<'my' | 'team' | 'clients'>('my');
+  const [viewMode, setViewMode] = useState<'my' | 'team' | 'clients' | 'leaves'>('my');
   const [todayAttendance, setTodayAttendance] = useState<AttendanceRecord | null>(null);
   const [unclosedPriorAttendance, setUnclosedPriorAttendance] = useState<AttendanceRecord | null>(null);
   const [officeConfig, setOfficeConfig] = useState<OfficeLocationConfig | null>(null);
@@ -141,7 +142,7 @@ export default function App() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const v = params.get('view');
-      if (v === 'team' || v === 'my' || v === 'clients') {
+      if (v === 'team' || v === 'my' || v === 'clients' || v === 'leaves') {
         setViewMode(v);
       }
     }
@@ -365,7 +366,9 @@ export default function App() {
 
   const handleNotificationClick = async (n: NotificationItem) => {
     await handleMarkNotificationRead(n.id);
-    if (n.type === 'NEEDS_REVIEW' || n.type === 'TASK_BLOCKED') {
+    if (n.type === 'LEAVE_REQUESTED' || n.type === 'LEAVE_STATUS') {
+      setViewMode('leaves');
+    } else if (n.type === 'NEEDS_REVIEW' || n.type === 'TASK_BLOCKED') {
       if (currentUser?.role === 'ADMIN' || currentUser?.role === 'MANAGER') {
         setViewMode('team');
       } else {
@@ -720,7 +723,7 @@ export default function App() {
       <main className="main-workspace-container" style={{ flex: 1, maxWidth: '1080px', width: '100%', margin: '0 auto', padding: '1.5rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         
         {/* Today's Flow & Progress Strip + Workspace Attendance POS */}
-        {viewMode !== 'clients' && (
+        {viewMode !== 'clients' && viewMode !== 'leaves' && (
           <>
           <section
             className="glass-panel"
@@ -1251,6 +1254,17 @@ export default function App() {
             showErrorToast={showErrorToast}
             tasks={tasks}
             onTasksChange={fetchData}
+          />
+        )}
+
+        {/* VIEW 4: LEAVE APPLICATIONS & HALF-DAY TRACKER */}
+        {viewMode === 'leaves' && (
+          <LeaveApplicationsBoard
+            currentUser={currentUser}
+            allUsers={allUsers}
+            soundEnabled={currentUser.sound_enabled}
+            showErrorToast={showErrorToast}
+            refreshKey={attendanceRefreshKey}
           />
         )}
 

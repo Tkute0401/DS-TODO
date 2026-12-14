@@ -9,7 +9,9 @@ import {
   DeliverableType,
   AttendanceRecord,
   OfficeLocationConfig,
+  LeaveApplication,
 } from '@/types';
+import { getMonthWorkingDaysInfo, isLateCheckInIST } from './attendance-utils';
 
 function toIsoString(val: unknown): string | null {
   if (!val) return null;
@@ -22,6 +24,7 @@ function toIsoString(val: unknown): string | null {
 }
 
 function normalizeAttendanceRow(row: Record<string, unknown>): AttendanceRecord {
+  const checkInIso = toIsoString(row.check_in_at) || new Date().toISOString();
   return {
     id: String(row.id),
     user_id: String(row.user_id),
@@ -29,7 +32,7 @@ function normalizeAttendanceRow(row: Record<string, unknown>): AttendanceRecord 
     user_role: row.user_role ? (String(row.user_role) as AttendanceRecord['user_role']) : undefined,
     user_designation: row.user_designation ? String(row.user_designation) : undefined,
     work_date: String(row.work_date),
-    check_in_at: toIsoString(row.check_in_at) || new Date().toISOString(),
+    check_in_at: checkInIso,
     checkin_lat: Number(row.checkin_lat),
     checkin_lng: Number(row.checkin_lng),
     checkin_work_mode: String(row.checkin_work_mode) as AttendanceRecord['checkin_work_mode'],
@@ -65,6 +68,29 @@ function normalizeAttendanceRow(row: Record<string, unknown>): AttendanceRecord 
       row.duration_minutes !== null && row.duration_minutes !== undefined
         ? Number(row.duration_minutes)
         : null,
+    is_half_day: Boolean(row.is_half_day) || isLateCheckInIST(checkInIso),
+    created_at: toIsoString(row.created_at) || new Date().toISOString(),
+    updated_at: toIsoString(row.updated_at) || undefined,
+  };
+}
+
+function normalizeLeaveRow(row: Record<string, unknown>): LeaveApplication {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    user_name: row.user_name ? String(row.user_name) : undefined,
+    user_role: row.user_role ? (String(row.user_role) as LeaveApplication['user_role']) : undefined,
+    user_designation: row.user_designation ? String(row.user_designation) : undefined,
+    leave_type: String(row.leave_type) as LeaveApplication['leave_type'],
+    start_date: String(row.start_date),
+    end_date: String(row.end_date),
+    days_count: Number(row.days_count || 0),
+    reason: String(row.reason || ''),
+    status: String(row.status || 'PENDING') as LeaveApplication['status'],
+    reviewed_by: row.reviewed_by ? String(row.reviewed_by) : null,
+    reviewer_name: row.reviewer_name ? String(row.reviewer_name) : null,
+    review_note: row.review_note ? String(row.review_note) : null,
+    reviewed_at: toIsoString(row.reviewed_at),
     created_at: toIsoString(row.created_at) || new Date().toISOString(),
     updated_at: toIsoString(row.updated_at) || undefined,
   };
@@ -116,6 +142,7 @@ export class InMemoryDB {
   clientDeliverables: ClientDeliverable[] = [];
   officeConfig: OfficeLocationConfig | null = null;
   attendanceRecords: AttendanceRecord[] = [];
+  leaveApplications: LeaveApplication[] = [];
 
   async getUserByEmail(email: string, includeInactive = false) {
     return this.users.find((u) => u.email.toLowerCase() === email.toLowerCase() && (includeInactive || u.is_active));
@@ -148,6 +175,7 @@ export class InMemoryDB {
     if (idx !== -1) {
       this.users.splice(idx, 1);
       this.attendanceRecords = this.attendanceRecords.filter((a) => a.user_id !== id);
+      this.leaveApplications = this.leaveApplications.filter((l) => l.user_id !== id);
       return true;
     }
     return false;
@@ -180,6 +208,7 @@ export class InMemoryDB {
       creator_name: creator?.name || 'Unknown',
       creator_role: creator?.role,
       assignee_name: assignee?.name || 'Unknown',
+      assignee_role: assignee?.role,
       assignee_designation: assignee?.designation || '',
       reviewer_name: reviewer?.name,
       active_blocker: activeBlocker ? this.enrichBlocker(activeBlocker) : undefined,
@@ -428,6 +457,7 @@ export class InMemoryDB {
     const u = this.users.find((user) => user.id === record.user_id);
     return {
       ...record,
+      is_half_day: Boolean(record.is_half_day) || isLateCheckInIST(record.check_in_at),
       user_name: u?.name || record.user_name || 'Unknown',
       user_role: u?.role || record.user_role,
       user_designation: u?.designation || record.user_designation || '',
@@ -485,6 +515,63 @@ export class InMemoryDB {
         if (dateCmp !== 0) return dateCmp;
         return b.check_in_at.localeCompare(a.check_in_at);
       });
+  }
+
+  private enrichLeave(leave: LeaveApplication): LeaveApplication {
+    const u = this.users.find((user) => user.id === leave.user_id);
+    const reviewer = leave.reviewed_by ? this.users.find((user) => user.id === leave.reviewed_by) : undefined;
+    return {
+      ...leave,
+      user_name: u?.name || leave.user_name || 'Unknown',
+      user_role: u?.role || leave.user_role,
+      user_designation: u?.designation || leave.user_designation || '',
+      reviewer_name: reviewer?.name || leave.reviewer_name || null,
+    };
+  }
+
+  async getLeaveApplications(month?: string, userId?: string): Promise<LeaveApplication[]> {
+    let items = this.leaveApplications;
+    if (userId) {
+      items = items.filter((l) => l.user_id === userId);
+    }
+    if (month) {
+      const { total_days } = getMonthWorkingDaysInfo(month);
+      if (total_days === 0) return [];
+      const monthStart = `${month}-01`;
+      const monthEnd = `${month}-${String(total_days).padStart(2, '0')}`;
+      items = items.filter((l) => l.start_date <= monthEnd && l.end_date >= monthStart);
+    }
+    return items
+      .map((l) => this.enrichLeave(l))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  async getLeaveApplicationById(id: string): Promise<LeaveApplication | null> {
+    const found = this.leaveApplications.find((l) => l.id === id);
+    return found ? this.enrichLeave(found) : null;
+  }
+
+  async createLeaveApplication(leave: LeaveApplication): Promise<LeaveApplication> {
+    this.leaveApplications.unshift(leave);
+    return this.enrichLeave(leave);
+  }
+
+  async updateLeaveApplication(id: string, updates: Partial<LeaveApplication>): Promise<LeaveApplication | null> {
+    const idx = this.leaveApplications.findIndex((l) => l.id === id);
+    if (idx === -1) return null;
+    this.leaveApplications[idx] = {
+      ...this.leaveApplications[idx],
+      ...updates,
+      updated_at: new Date().toISOString(),
+    };
+    return this.enrichLeave(this.leaveApplications[idx]);
+  }
+
+  async deleteLeaveApplication(id: string): Promise<boolean> {
+    const idx = this.leaveApplications.findIndex((l) => l.id === id);
+    if (idx === -1) return false;
+    this.leaveApplications.splice(idx, 1);
+    return true;
   }
 }
 
@@ -660,8 +747,28 @@ class NeonDB {
       `;
 
       await this.sql`ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS checkin_outside_geofence_reason TEXT;`;
+      await this.sql`ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS is_half_day BOOLEAN DEFAULT false;`;
       await this.sql`CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance_records (user_id, work_date);`;
       await this.sql`CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance_records (work_date);`;
+
+      await this.sql`
+        CREATE TABLE IF NOT EXISTS leave_applications (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          leave_type TEXT NOT NULL,
+          start_date TEXT NOT NULL,
+          end_date TEXT NOT NULL,
+          days_count INTEGER NOT NULL,
+          reason TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          reviewed_by TEXT,
+          review_note TEXT,
+          reviewed_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `;
+      await this.sql`CREATE INDEX IF NOT EXISTS idx_leaves_user_dates ON leave_applications (user_id, start_date, end_date);`;
 
       // Seed initial admin if users table is empty
       const existing = (await this.sql`SELECT COUNT(*)::int AS count FROM users;`) as unknown as { count: number }[];
@@ -738,6 +845,7 @@ class NeonDB {
 
   async deleteUser(id: string) {
     await this.ensureSchema();
+    await this.sql`DELETE FROM leave_applications WHERE user_id = ${id};`;
     await this.sql`DELETE FROM attendance_records WHERE user_id = ${id};`;
     await this.sql`DELETE FROM kudos WHERE from_user_id = ${id} OR to_user_id = ${id};`;
     await this.sql`DELETE FROM notifications WHERE user_id = ${id} OR actor_id = ${id};`;
@@ -754,6 +862,7 @@ class NeonDB {
         u_creator.name as creator_name, 
         u_creator.role as creator_role, 
         u_assignee.name as assignee_name, 
+        u_assignee.role as assignee_role,
         u_assignee.designation as assignee_designation,
         u_reviewer.name as reviewer_name
       FROM tasks t
@@ -773,6 +882,7 @@ class NeonDB {
         u_creator.name as creator_name, 
         u_creator.role as creator_role, 
         u_assignee.name as assignee_name, 
+        u_assignee.role as assignee_role,
         u_assignee.designation as assignee_designation,
         u_reviewer.name as reviewer_name
       FROM tasks t
@@ -808,6 +918,7 @@ class NeonDB {
         u_creator.name as creator_name, 
         u_creator.role as creator_role, 
         u_assignee.name as assignee_name, 
+        u_assignee.role as assignee_role,
         u_assignee.designation as assignee_designation,
         u_reviewer.name as reviewer_name
       FROM tasks t
@@ -1200,7 +1311,7 @@ class NeonDB {
         check_out_at, checkout_lat, checkout_lng, checkout_work_mode,
         checkout_distance_from_checkin_m, checkout_distance_from_office_m,
         is_location_mismatch, location_mismatch_reason, is_manual_checkout,
-        missed_checkout_note, duration_minutes
+        missed_checkout_note, duration_minutes, is_half_day
       ) VALUES (
         ${record.id}, ${record.user_id}, ${record.work_date}, ${new Date(record.check_in_at)},
         ${record.checkin_lat}, ${record.checkin_lng}, ${record.checkin_work_mode},
@@ -1211,7 +1322,7 @@ class NeonDB {
         ${record.checkout_distance_from_checkin_m ?? null}, ${record.checkout_distance_from_office_m ?? null},
         ${Boolean(record.is_location_mismatch)}, ${record.location_mismatch_reason || null},
         ${Boolean(record.is_manual_checkout)}, ${record.missed_checkout_note || null},
-        ${record.duration_minutes ?? null}
+        ${record.duration_minutes ?? null}, ${Boolean(record.is_half_day)}
       );
     `;
     return (await this.getAttendanceById(record.id))!;
@@ -1260,6 +1371,108 @@ class NeonDB {
           ORDER BY a.work_date DESC, a.check_in_at DESC;
         `) as unknown as Record<string, unknown>[]);
     return rows.map((r) => normalizeAttendanceRow(r));
+  }
+
+  async getLeaveApplications(month?: string, userId?: string): Promise<LeaveApplication[]> {
+    await this.ensureSchema();
+    let monthStart: string | null = null;
+    let monthEnd: string | null = null;
+    if (month) {
+      const { total_days } = getMonthWorkingDaysInfo(month);
+      if (total_days === 0) return [];
+      monthStart = `${month}-01`;
+      monthEnd = `${month}-${String(total_days).padStart(2, '0')}`;
+    }
+
+    const rows =
+      userId && monthStart && monthEnd
+        ? ((await this.sql`
+            SELECT l.*, u.name as user_name, u.role as user_role, u.designation as user_designation, u_rev.name as reviewer_name
+            FROM leave_applications l
+            LEFT JOIN users u ON l.user_id = u.id
+            LEFT JOIN users u_rev ON l.reviewed_by = u_rev.id
+            WHERE l.user_id = ${userId} AND l.start_date <= ${monthEnd} AND l.end_date >= ${monthStart}
+            ORDER BY l.created_at DESC;
+          `) as unknown as Record<string, unknown>[])
+        : userId
+        ? ((await this.sql`
+            SELECT l.*, u.name as user_name, u.role as user_role, u.designation as user_designation, u_rev.name as reviewer_name
+            FROM leave_applications l
+            LEFT JOIN users u ON l.user_id = u.id
+            LEFT JOIN users u_rev ON l.reviewed_by = u_rev.id
+            WHERE l.user_id = ${userId}
+            ORDER BY l.created_at DESC;
+          `) as unknown as Record<string, unknown>[])
+        : monthStart && monthEnd
+        ? ((await this.sql`
+            SELECT l.*, u.name as user_name, u.role as user_role, u.designation as user_designation, u_rev.name as reviewer_name
+            FROM leave_applications l
+            LEFT JOIN users u ON l.user_id = u.id
+            LEFT JOIN users u_rev ON l.reviewed_by = u_rev.id
+            WHERE l.start_date <= ${monthEnd} AND l.end_date >= ${monthStart}
+            ORDER BY l.created_at DESC;
+          `) as unknown as Record<string, unknown>[])
+        : ((await this.sql`
+            SELECT l.*, u.name as user_name, u.role as user_role, u.designation as user_designation, u_rev.name as reviewer_name
+            FROM leave_applications l
+            LEFT JOIN users u ON l.user_id = u.id
+            LEFT JOIN users u_rev ON l.reviewed_by = u_rev.id
+            ORDER BY l.created_at DESC;
+          `) as unknown as Record<string, unknown>[]);
+
+    return rows.map((r) => normalizeLeaveRow(r));
+  }
+
+  async getLeaveApplicationById(id: string): Promise<LeaveApplication | null> {
+    await this.ensureSchema();
+    const rows = (await this.sql`
+      SELECT l.*, u.name as user_name, u.role as user_role, u.designation as user_designation, u_rev.name as reviewer_name
+      FROM leave_applications l
+      LEFT JOIN users u ON l.user_id = u.id
+      LEFT JOIN users u_rev ON l.reviewed_by = u_rev.id
+      WHERE l.id = ${id}
+      LIMIT 1;
+    `) as unknown as Record<string, unknown>[];
+    return rows[0] ? normalizeLeaveRow(rows[0]) : null;
+  }
+
+  async createLeaveApplication(leave: LeaveApplication): Promise<LeaveApplication> {
+    await this.ensureSchema();
+    await this.sql`
+      INSERT INTO leave_applications (
+        id, user_id, leave_type, start_date, end_date, days_count, reason, status,
+        reviewed_by, review_note, reviewed_at
+      ) VALUES (
+        ${leave.id}, ${leave.user_id}, ${leave.leave_type}, ${leave.start_date}, ${leave.end_date},
+        ${leave.days_count}, ${leave.reason}, ${leave.status},
+        ${leave.reviewed_by || null}, ${leave.review_note || null},
+        ${leave.reviewed_at ? new Date(leave.reviewed_at) : null}
+      );
+    `;
+    return (await this.getLeaveApplicationById(leave.id))!;
+  }
+
+  async updateLeaveApplication(id: string, updates: Partial<LeaveApplication>): Promise<LeaveApplication | null> {
+    await this.ensureSchema();
+    const current = await this.getLeaveApplicationById(id);
+    if (!current) return null;
+    const merged = { ...current, ...updates };
+    await this.sql`
+      UPDATE leave_applications SET
+        status = ${merged.status},
+        reviewed_by = ${merged.reviewed_by || null},
+        review_note = ${merged.review_note || null},
+        reviewed_at = ${merged.reviewed_at ? new Date(merged.reviewed_at) : null},
+        updated_at = NOW()
+      WHERE id = ${id};
+    `;
+    return await this.getLeaveApplicationById(id);
+  }
+
+  async deleteLeaveApplication(id: string): Promise<boolean> {
+    await this.ensureSchema();
+    await this.sql`DELETE FROM leave_applications WHERE id = ${id};`;
+    return true;
   }
 }
 

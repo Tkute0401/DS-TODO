@@ -20,14 +20,15 @@ import {
   Download,
   Menu,
   X,
-  Briefcase
+  Briefcase,
+  CalendarOff
 } from 'lucide-react';
 
 interface NavbarProps {
   user: User;
   allUsers: User[];
-  viewMode: 'my' | 'team' | 'clients';
-  onViewModeChange: (mode: 'my' | 'team' | 'clients') => void;
+  viewMode: 'my' | 'team' | 'clients' | 'leaves';
+  onViewModeChange: (mode: 'my' | 'team' | 'clients' | 'leaves') => void;
   notifications: NotificationItem[];
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead?: () => void;
@@ -212,7 +213,7 @@ export function Navbar({
           <button
             onClick={() => onViewModeChange('clients')}
             style={{
-              padding: '0.35rem 0.9rem',
+              padding: '0.35rem 0.85rem',
               minHeight: '34px',
               borderRadius: '10px',
               background: viewMode === 'clients' ? 'var(--bg-card)' : 'transparent',
@@ -225,6 +226,23 @@ export function Navbar({
           >
             <Briefcase size={14} />
             <span>Client Deliverables</span>
+          </button>
+          <button
+            onClick={() => onViewModeChange('leaves')}
+            style={{
+              padding: '0.35rem 0.85rem',
+              minHeight: '34px',
+              borderRadius: '10px',
+              background: viewMode === 'leaves' ? 'var(--bg-card)' : 'transparent',
+              color: viewMode === 'leaves' ? 'var(--text-main)' : 'var(--text-muted)',
+              fontWeight: viewMode === 'leaves' ? 700 : 600,
+              fontSize: '0.82rem',
+              border: viewMode === 'leaves' ? '1px solid var(--border-subtle)' : '1px solid transparent',
+              boxShadow: viewMode === 'leaves' ? '0 2px 6px var(--clay-drop-shadow-soft), inset 1px 1px 2px var(--clay-highlight)' : 'none',
+            }}
+          >
+            <CalendarOff size={14} />
+            <span>Leave Applications</span>
           </button>
         </div>
 
@@ -651,7 +669,7 @@ export function Navbar({
               <div style={{ fontSize: '0.68rem', fontWeight: 750, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.45rem' }}>
                 Workspace Board
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: (user.role === 'MANAGER' || user.role === 'ADMIN') ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)', gap: '0.35rem', background: 'var(--support-pill)', padding: '3px', borderRadius: '14px', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: (user.role === 'MANAGER' || user.role === 'ADMIN') ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)', gap: '0.35rem', background: 'var(--support-pill)', padding: '3px', borderRadius: '14px', border: '1px solid var(--border-subtle)' }}>
                 <button
                   type="button"
                   onClick={() => {
@@ -728,6 +746,31 @@ export function Navbar({
                 >
                   <Briefcase size={14} />
                   <span>Clients</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onViewModeChange('leaves');
+                    setShowMobileDrawer(false);
+                  }}
+                  style={{
+                    padding: '0.5rem 0.3rem',
+                    minHeight: '40px',
+                    borderRadius: '10px',
+                    background: viewMode === 'leaves' ? 'var(--bg-card)' : 'transparent',
+                    color: viewMode === 'leaves' ? 'var(--text-main)' : 'var(--text-muted)',
+                    fontWeight: viewMode === 'leaves' ? 750 : 600,
+                    fontSize: '0.76rem',
+                    border: viewMode === 'leaves' ? '1px solid var(--border-subtle)' : '1px solid transparent',
+                    boxShadow: viewMode === 'leaves' ? '0 2px 6px var(--clay-drop-shadow-soft)' : 'none',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '0.2rem',
+                  }}
+                >
+                  <CalendarOff size={14} />
+                  <span>Leaves</span>
                 </button>
               </div>
             </div>

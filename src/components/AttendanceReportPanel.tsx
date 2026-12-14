@@ -174,6 +174,7 @@ export function AttendanceReportPanel({
       'Role',
       'Check-In (IST)',
       'Check-In Mode',
+      'Half Day (>10:30 AM)',
       'Outside Office Geofence',
       'Outside Geofence Reason',
       'Check-Out (IST)',
@@ -191,6 +192,7 @@ export function AttendanceReportPanel({
       r.user_role || '',
       formatISTTime(r.check_in_at),
       r.checkin_work_mode,
+      r.is_half_day ? 'YES' : 'NO',
       r.checkin_outside_office_geofence ? 'YES' : 'NO',
       r.checkin_outside_geofence_reason || '',
       r.check_out_at ? formatISTTime(r.check_out_at) : 'OPEN',
@@ -420,6 +422,7 @@ export function AttendanceReportPanel({
                   <th style={{ padding: '0.5rem 0.55rem' }}>Outside Geofence</th>
                   <th style={{ padding: '0.5rem 0.55rem' }}>Location Mismatch</th>
                   <th style={{ padding: '0.5rem 0.55rem' }}>Manual Close</th>
+                  <th style={{ padding: '0.5rem 0.55rem' }}>Late Half Days (&gt;10:30 AM)</th>
                 </tr>
               </thead>
               <tbody>
@@ -470,6 +473,15 @@ export function AttendanceReportPanel({
                     <td className="tabular-numbers" style={{ padding: '0.6rem 0.55rem' }}>
                       {s.manual_checkout_count > 0 ? (
                         <span className="pill-badge pill-badge-warning">{s.manual_checkout_count}</span>
+                      ) : (
+                        <span style={{ color: 'var(--text-dim)' }}>0</span>
+                      )}
+                    </td>
+                    <td className="tabular-numbers" style={{ padding: '0.6rem 0.55rem' }}>
+                      {s.late_half_days > 0 ? (
+                        <span className={`pill-badge ${s.late_half_days > 4 ? 'pill-badge-urgent' : 'pill-badge-warning'}`}>
+                          {s.late_half_days} / 4
+                        </span>
                       ) : (
                         <span style={{ color: 'var(--text-dim)' }}>0</span>
                       )}
@@ -596,6 +608,14 @@ export function AttendanceReportPanel({
                     </td>
                     <td style={{ padding: '0.65rem 0.55rem', minWidth: '210px' }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                        {r.is_half_day && (
+                          <div style={{ fontSize: '0.74rem' }}>
+                            <span className="pill-badge pill-badge-warning" style={{ fontSize: '0.68rem' }}>
+                              <Clock size={11} />
+                              Half Day (Late &gt;10:30 AM IST)
+                            </span>
+                          </div>
+                        )}
                         {r.checkin_outside_office_geofence && (
                           <div style={{ fontSize: '0.74rem' }}>
                             <span className="pill-badge pill-badge-warning" style={{ fontSize: '0.68rem' }}>
@@ -635,7 +655,7 @@ export function AttendanceReportPanel({
                             )}
                           </div>
                         )}
-                        {!r.checkin_outside_office_geofence && !r.is_location_mismatch && !r.is_manual_checkout && (
+                        {!r.is_half_day && !r.checkin_outside_office_geofence && !r.is_location_mismatch && !r.is_manual_checkout && (
                           <span style={{ color: r.check_out_at ? 'var(--accent-green)' : 'var(--text-dim)', fontSize: '0.74rem', fontWeight: 650 }}>
                             {r.check_out_at ? 'Verified' : 'In Progress'}
                           </span>
