@@ -420,11 +420,19 @@ async function run() {
   const adminLeaves = await api('/api/leaves?month=2026-12', { headers: adminHeaders });
   assert.equal(adminLeaves.status, 200);
   assert.equal(adminLeaves.data.isAdminView, true);
+  assert.ok(Array.isArray(adminLeaves.data.autoMarkedLeaves), 'autoMarkedLeaves array must be returned');
   assert.equal(adminLeaves.data.summaries.length, 3); // Admin + Manager + Employee
   const riyaSummary = adminLeaves.data.summaries.find((s) => s.user_id === employee.user.id);
   assert.equal(riyaSummary.medical_used, 2);
   assert.equal(riyaSummary.medical_remaining, 0);
-  console.log('PASS [13]: Leave Applications, Privacy (Admin-only team / self-only), and Month-Wise Report verified.');
+  assert.equal(typeof riyaSummary.checked_in_all_workdays, 'boolean');
+  assert.equal(typeof riyaSummary.auto_marked_leave_days, 'number');
+
+  // Admin checking past month (2026-11) for seed admin (created_at before Nov or today) verifies autoMarkedLeaves structure
+  const novLeaves = await api('/api/leaves?month=2026-11', { headers: adminHeaders });
+  assert.equal(novLeaves.status, 200);
+  assert.ok(Array.isArray(novLeaves.data.autoMarkedLeaves));
+  console.log('PASS [13]: Leave Applications, Auto-Marked Leaves, Privacy (Admin-only team / self-only), and Month-Wise Report verified.');
 
   console.log('=== ALL HTTP E2E ATTENDANCE & LEAVE TESTS PASSED! ===');
 }

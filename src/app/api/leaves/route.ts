@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import {
   buildLeaveMonthlySummaries,
+  collectAutoMarkedLeaveEntries,
   countLeaveWorkingDays,
   getISTMonthString,
   getMonthWorkingDaysInfo,
@@ -53,6 +54,7 @@ export async function GET(req: Request) {
       );
 
       const lateComings = attendanceRecords.filter((r) => Boolean(r.is_half_day));
+      const autoMarkedLeaves = collectAutoMarkedLeaveEntries(summaries);
 
       return NextResponse.json({
         month: monthParam,
@@ -60,6 +62,7 @@ export async function GET(req: Request) {
         isAdminView: false,
         applications,
         lateComings,
+        autoMarkedLeaves,
         summaries,
       });
     }
@@ -83,6 +86,7 @@ export async function GET(req: Request) {
     );
 
     const lateComings = attendanceRecords.filter((r) => Boolean(r.is_half_day));
+    const autoMarkedLeaves = collectAutoMarkedLeaveEntries(summaries);
 
     return NextResponse.json({
       month: monthParam,
@@ -90,6 +94,7 @@ export async function GET(req: Request) {
       isAdminView: true,
       applications,
       lateComings,
+      autoMarkedLeaves,
       summaries,
     });
   } catch (err: unknown) {

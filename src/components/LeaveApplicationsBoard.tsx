@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AttendanceRecord,
+  AutoMarkedLeaveEntry,
   LeaveApplication,
   LeaveMonthlyEmployeeSummary,
   LeaveType,
@@ -67,6 +68,7 @@ export function LeaveApplicationsBoard({
   );
   const [applications, setApplications] = useState<LeaveApplication[]>([]);
   const [lateComings, setLateComings] = useState<AttendanceRecord[]>([]);
+  const [autoMarkedLeaves, setAutoMarkedLeaves] = useState<AutoMarkedLeaveEntry[]>([]);
   const [summaries, setSummaries] = useState<LeaveMonthlyEmployeeSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -100,6 +102,7 @@ export function LeaveApplicationsBoard({
       monthInfo: (data.monthInfo || getMonthWorkingDaysInfo(selectedMonth)) as MonthWorkingDaysInfo,
       applications: (data.applications || []) as LeaveApplication[],
       lateComings: (data.lateComings || []) as AttendanceRecord[],
+      autoMarkedLeaves: (data.autoMarkedLeaves || []) as AutoMarkedLeaveEntry[],
       summaries: (data.summaries || []) as LeaveMonthlyEmployeeSummary[],
     };
   }, [selectedMonth, selectedUserId, isAdmin]);
@@ -112,6 +115,7 @@ export function LeaveApplicationsBoard({
         setMonthInfo(data.monthInfo);
         setApplications(data.applications);
         setLateComings(data.lateComings);
+        setAutoMarkedLeaves(data.autoMarkedLeaves);
         setSummaries(data.summaries);
         setIsLoading(false);
       })
@@ -163,6 +167,11 @@ export function LeaveApplicationsBoard({
         user_designation: currentUser.designation,
         is_active: true,
         attendance_days: 0,
+        elapsed_working_days: 0,
+        checked_in_all_workdays: true,
+        missing_checkin_dates: [],
+        auto_marked_leave_days: 0,
+        auto_marked_leave_dates: [],
         late_half_days: 0,
         paid_half_days_used: 0,
         paid_half_days_remaining: PAID_HALF_DAY_ALLOWANCE,
@@ -319,6 +328,9 @@ export function LeaveApplicationsBoard({
       'Employee',
       'Role',
       'Check-Ins Logged',
+      'Checked In All Workdays',
+      'Auto-Marked Leaves (No Check-In)',
+      'Auto-Marked Leave Dates',
       'Medical Used (Max 2)',
       'Medical Excess',
       'Personal Used (Max 1)',
@@ -338,6 +350,9 @@ export function LeaveApplicationsBoard({
       s.user_name,
       s.user_role,
       s.attendance_days,
+      s.checked_in_all_workdays ? 'YES' : 'NO',
+      s.auto_marked_leave_days,
+      s.auto_marked_leave_dates.join('; '),
       s.medical_used,
       s.medical_excess,
       s.personal_used,
@@ -617,6 +632,22 @@ export function LeaveApplicationsBoard({
 
           <div style={{ background: 'var(--support-pill)', padding: '0.8rem 0.95rem', borderRadius: '14px', border: '1px solid var(--border-subtle)' }}>
             <div style={{ fontSize: '0.72rem', fontWeight: 750, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
+              Auto-Leaves (No Check-In)
+            </div>
+            <div className="tabular-numbers" style={{ fontSize: '1.35rem', fontWeight: 800, color: mySummary.auto_marked_leave_days > 0 ? 'var(--accent-red)' : 'var(--accent-green)', marginTop: '3px' }}>
+              {mySummary.auto_marked_leave_days > 0 ? `${mySummary.auto_marked_leave_days} Day(s)` : '0 Days'}
+            </div>
+            <div style={{ fontSize: '0.72rem', color: mySummary.auto_marked_leave_days > 0 ? 'var(--accent-red)' : 'var(--accent-green)' }}>
+              {mySummary.checked_in_all_workdays
+                ? 'Checked in all work days'
+                : mySummary.auto_marked_leave_days > 0
+                ? 'Auto-marked leave (missed check-in)'
+                : 'Covered by approved leave'}
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--support-pill)', padding: '0.8rem 0.95rem', borderRadius: '14px', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 750, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
               Pending &amp; Deductions
             </div>
             <div className="tabular-numbers" style={{ fontSize: '1.35rem', fontWeight: 800, color: mySummary.unpaid_deduction_days > 0 ? 'var(--accent-red)' : 'var(--accent-green)', marginTop: '3px' }}>
@@ -778,6 +809,7 @@ export function LeaveApplicationsBoard({
                     <th style={{ padding: '0.55rem' }}>Employee</th>
                     <th style={{ padding: '0.55rem' }}>Working Days</th>
                     <th style={{ padding: '0.55rem' }}>Check-Ins</th>
+                    <th style={{ padding: '0.55rem' }}>Missed Workdays (Auto-Leave)</th>
                     <th style={{ padding: '0.55rem' }}>Medical (Max 2)</th>
                     <th style={{ padding: '0.55rem' }}>Personal (Max 1)</th>
                     <th style={{ padding: '0.55rem' }}>Late Half Days (&gt;10:30 AM, Max 4 Paid)</th>
@@ -809,6 +841,27 @@ export function LeaveApplicationsBoard({
                       </td>
                       <td className="tabular-numbers" style={{ padding: '0.6rem 0.55rem', fontWeight: 700 }}>
                         {s.attendance_days}
+                      </td>
+                      <td className="tabular-numbers" style={{ padding: '0.6rem 0.55rem' }}>
+                        {s.auto_marked_leave_days > 0 ? (
+                          <div>
+                            <span className="pill-badge pill-badge-urgent" style={{ fontSize: '0.68rem' }}>
+                              {s.auto_marked_leave_days}d Auto-Leave
+                            </span>
+                            <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {s.auto_marked_leave_dates.slice(0, 3).join(', ')}
+                              {s.auto_marked_leave_dates.length > 3 ? ` +${s.auto_marked_leave_dates.length - 3}` : ''}
+                            </div>
+                          </div>
+                        ) : s.checked_in_all_workdays ? (
+                          <span className="pill-badge pill-badge-success" style={{ fontSize: '0.68rem' }}>
+                            All Checked In
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--accent-theme)', fontSize: '0.74rem', fontWeight: 650 }}>
+                            0 (Approved Leave)
+                          </span>
+                        )}
                       </td>
                       <td className="tabular-numbers" style={{ padding: '0.6rem 0.55rem' }}>
                         <span style={{ fontWeight: 750, color: s.medical_excess > 0 ? 'var(--accent-red)' : 'var(--text-main)' }}>
@@ -1027,6 +1080,84 @@ export function LeaveApplicationsBoard({
           )}
         </section>
       </div>
+
+      {/* 5B. Auto-Marked Leaves (Working Days Without Check-In, Excluding Sundays) */}
+      <section className="glass-panel" style={{ padding: '1.05rem 1.25rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <AlertTriangle size={15} color={autoMarkedLeaves.length > 0 ? 'var(--accent-red)' : 'var(--accent-green)'} />
+            <h3 style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--text-main)' }}>
+              {isAdmin ? 'Auto-Marked Leaves — Missed Workday Check-Ins' : 'My Auto-Marked Leaves — Missed Check-Ins'} ({autoMarkedLeaves.length})
+            </h3>
+          </div>
+          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+            Elapsed working days (excluding Sundays) with no check-in &amp; no approved leave
+          </span>
+        </div>
+
+        {autoMarkedLeaves.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '1.15rem 0.75rem', color: 'var(--accent-green)', fontSize: '0.82rem', fontWeight: 650 }}>
+            All elapsed working days in {formattedMonthTitle} (excluding Sundays) have a check-in or approved leave.
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: '0.6rem' }}>
+            {autoMarkedLeaves.map((item) => (
+              <div
+                key={`${item.user_id}-${item.work_date}`}
+                style={{
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: '13px',
+                  background: 'var(--support-pill)',
+                  border: '1px solid rgba(255, 71, 87, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.6rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    {isAdmin && (
+                      <strong style={{ fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                        {item.user_name}
+                      </strong>
+                    )}
+                    <span className="tabular-numbers" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                      {formatISTWorkDate(item.work_date)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {item.reason}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <span className="pill-badge pill-badge-urgent" style={{ fontSize: '0.68rem' }}>
+                    Auto-Marked Leave
+                  </span>
+                  {item.user_id === currentUser.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartDate(item.work_date);
+                        setEndDate(item.work_date);
+                        setLeaveType('MEDICAL');
+                        setReason('');
+                        setFormError(null);
+                        setShowApplyModal(true);
+                      }}
+                      style={{ minHeight: '26px', padding: '0.15rem 0.55rem', fontSize: '0.7rem', borderRadius: '8px' }}
+                      title="Apply for Medical/Personal leave for this date"
+                    >
+                      Apply Leave
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* 6. Apply for Leave Modal */}
       {typeof document !== 'undefined' &&

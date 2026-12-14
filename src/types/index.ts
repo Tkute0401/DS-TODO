@@ -207,6 +207,14 @@ export interface MonthWorkingDaysInfo {
   working_days: number;
 }
 
+export interface AutoMarkedLeaveEntry {
+  user_id: string;
+  user_name: string;
+  user_role: UserRole;
+  work_date: string; // YYYY-MM-DD (non-Sunday elapsed working day with no check-in or approved leave)
+  reason: string;
+}
+
 export interface LeaveMonthlyEmployeeSummary {
   user_id: string;
   user_name: string;
@@ -214,6 +222,11 @@ export interface LeaveMonthlyEmployeeSummary {
   user_designation: string;
   is_active: boolean;
   attendance_days: number;
+  elapsed_working_days: number;
+  checked_in_all_workdays: boolean;
+  missing_checkin_dates: string[];
+  auto_marked_leave_days: number;
+  auto_marked_leave_dates: string[];
   late_half_days: number;
   paid_half_days_used: number;
   paid_half_days_remaining: number;

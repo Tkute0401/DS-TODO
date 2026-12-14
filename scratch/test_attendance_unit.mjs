@@ -5,6 +5,8 @@ import {
   calculateDurationMinutes,
   calculateHaversineDistanceMeters,
   canUserAccessTask,
+  checkMissingWorkdayCheckInsForUser,
+  collectAutoMarkedLeaveEntries,
   countLeaveWorkingDays,
   formatDuration,
   formatISTTime,
@@ -180,11 +182,12 @@ assert.equal(countLeaveWorkingDays('2026-12-13', '2026-12-13'), 0);
 assert.equal(countLeaveWorkingDays('2026-12-31', '2027-01-02', '2026-12'), 1);
 assert.equal(countLeaveWorkingDays('2026-12-31', '2027-01-02', '2027-01'), 2);
 
-// Leave summary rollup: 3 Medical (1 excess), 1 Personal (0 excess), 5 Late Half Days (1 unpaid = 0.5d) -> 1.5d unpaid deduction
+// Leave summary rollup: 3 Medical (1 excess), 1 Personal (0 excess), 5 Late Half Days (1 unpaid = 0.5d),
+// plus missed check-ins Dec 7, Dec 11, Dec 12 (relative to todayIST='2026-12-16', excluding Dec 6 & Dec 13 Sundays and Dec 15 Personal Leave)
 const leaveSummaries = buildLeaveMonthlySummaries(
   '2026-12',
   [
-    { id: 'u1', name: 'Riya', role: 'EMPLOYEE', designation: 'Editor', is_active: true },
+    { id: 'u1', name: 'Riya', role: 'EMPLOYEE', designation: 'Editor', is_active: true, created_at: '2026-11-01T04:00:00.000Z' },
   ],
   [1, 2, 3, 4, 5].map((d, idx) => ({
     id: `att-dec-${idx}`,
@@ -227,14 +230,15 @@ const leaveSummaries = buildLeaveMonthlySummaries(
       id: 'lv3',
       user_id: 'u1',
       leave_type: 'PERSONAL',
-      start_date: '2026-12-22',
-      end_date: '2026-12-22',
+      start_date: '2026-12-14',
+      end_date: '2026-12-14',
       days_count: 1,
       reason: 'Family event',
       status: 'PENDING',
-      created_at: '2026-12-20T04:00:00.000Z',
+      created_at: '2026-12-13T04:00:00.000Z',
     },
-  ]
+  ],
+  '2026-12-16'
 );
 
 assert.equal(leaveSummaries.length, 1);
@@ -247,6 +251,52 @@ assert.equal(leaveSummaries[0].medical_excess, 1);
 assert.equal(leaveSummaries[0].personal_used, 1);
 assert.equal(leaveSummaries[0].personal_excess, 0);
 assert.equal(leaveSummaries[0].pending_leave_days, 1);
-assert.equal(leaveSummaries[0].unpaid_deduction_days, 1.5);
+assert.deepEqual(leaveSummaries[0].auto_marked_leave_dates, ['2026-12-07', '2026-12-11', '2026-12-12', '2026-12-14']);
+assert.equal(leaveSummaries[0].auto_marked_leave_days, 4);
+assert.equal(leaveSummaries[0].unpaid_deduction_days, 5.5);
+
+console.log('--- 6. Testing Missing Workday Check-Ins (Excluding Sundays) -> Auto-Marked Leaves ---');
+// Dec 1..4 2026: Dec 1 (Tue), Dec 2 (Wed), Dec 3 (Thu) elapsed relative to todayIST='2026-12-04'.
+// Employee created in Nov 2026 checked in ONLY on Dec 1 -> Dec 2 & Dec 3 missed!
+// Dec 2 covered by Approved Personal Leave -> Dec 3 becomes Auto-Marked Leave!
+const missingResult = checkMissingWorkdayCheckInsForUser(
+  '2026-12',
+  '2026-11-01T04:00:00.000Z',
+  [{ work_date: '2026-12-01' }],
+  [{ start_date: '2026-12-02', end_date: '2026-12-02', status: 'APPROVED' }],
+  '2026-12-04'
+);
+assert.equal(missingResult.elapsed_working_days, 3);
+assert.equal(missingResult.checked_in_working_days, 1);
+assert.equal(missingResult.checked_in_all_workdays, false);
+assert.deepEqual(missingResult.missing_checkin_dates, ['2026-12-02', '2026-12-03']);
+assert.deepEqual(missingResult.covered_by_approved_leave_dates, ['2026-12-02']);
+assert.deepEqual(missingResult.auto_marked_leave_dates, ['2026-12-03']);
+
+// Checking Sunday skipping: Dec 5 (Sat), Dec 6 (Sun), Dec 7 (Mon) relative to Dec 8 -> only Dec 5 & Dec 7 checked
+const sundaySkipCheck = checkMissingWorkdayCheckInsForUser(
+  '2026-12',
+  '2026-11-01T04:00:00.000Z',
+  [1, 2, 3, 4, 5].map((d) => ({ work_date: `2026-12-0${d}` })),
+  [],
+  '2026-12-08'
+);
+assert.equal(sundaySkipCheck.elapsed_working_days, 6); // Dec 1..5, Dec 7 (Dec 6 Sunday skipped)
+assert.deepEqual(sundaySkipCheck.auto_marked_leave_dates, ['2026-12-07']);
+
+// Summary rollup includes auto_marked_leave_days in unpaid_deduction_days
+const autoLeaveSummaries = buildLeaveMonthlySummaries(
+  '2026-12',
+  [{ id: 'u9', name: 'Aarav', role: 'EMPLOYEE', designation: 'Dev', is_active: true, created_at: '2026-11-01T04:00:00.000Z' }],
+  [{ id: 'a9', user_id: 'u9', work_date: '2026-12-01', check_in_at: parseISTDateAndTimeToISO('2026-12-01', '09:30'), checkin_lat: 19.076, checkin_lng: 72.8777, checkin_work_mode: 'OFFICE', checkin_outside_office_geofence: false, is_location_mismatch: false, is_manual_checkout: false, is_half_day: false, created_at: '2026-12-01T04:00:00.000Z' }],
+  [],
+  '2026-12-04'
+);
+assert.equal(autoLeaveSummaries[0].checked_in_all_workdays, false);
+assert.equal(autoLeaveSummaries[0].auto_marked_leave_days, 2); // Dec 2 & Dec 3
+assert.equal(autoLeaveSummaries[0].unpaid_deduction_days, 2);
+const collected = collectAutoMarkedLeaveEntries(autoLeaveSummaries);
+assert.equal(collected.length, 2);
+assert.equal(collected[0].work_date, '2026-12-03');
 
 console.log('PASS: All attendance unit tests passed!');

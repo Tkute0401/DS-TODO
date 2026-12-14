@@ -1,6 +1,7 @@
 import type {
   AttendanceMonthlyUserSummary,
   AttendanceRecord,
+  AutoMarkedLeaveEntry,
   LeaveApplication,
   LeaveMonthlyEmployeeSummary,
   MonthWorkingDaysInfo,
@@ -348,21 +349,170 @@ export function buildMonthlyUserSummaries(records: AttendanceRecord[]): Attendan
   return Array.from(map.values()).sort((a, b) => a.user_name.localeCompare(b.user_name));
 }
 
+export interface MissingWorkdayCheckResult {
+  elapsed_working_days: number;
+  checked_in_working_days: number;
+  checked_in_all_workdays: boolean;
+  missing_checkin_dates: string[];
+  covered_by_approved_leave_dates: string[];
+  auto_marked_leave_dates: string[];
+}
+
+/**
+ * Checks every elapsed working day (Monday-Saturday, excluding Sundays) in a YYYY-MM month
+ * strictly before `todayIST` to see whether an employee checked in.
+ * Any missed working day without a check-in and without an APPROVED leave is auto-marked as leave.
+ */
+export function checkMissingWorkdayCheckInsForUser(
+  month: string,
+  userCreatedAt?: string | null,
+  attendanceRecords: Pick<AttendanceRecord, 'work_date'>[] = [],
+  leaveApplications: Pick<LeaveApplication, 'start_date' | 'end_date' | 'status'>[] = [],
+  todayIST: string = getISTDateString()
+): MissingWorkdayCheckResult {
+  const { total_days } = getMonthWorkingDaysInfo(month);
+  if (total_days === 0) {
+    return {
+      elapsed_working_days: 0,
+      checked_in_working_days: 0,
+      checked_in_all_workdays: true,
+      missing_checkin_dates: [],
+      covered_by_approved_leave_dates: [],
+      auto_marked_leave_dates: [],
+    };
+  }
+
+  const monthStart = `${month}-01`;
+  const monthEnd = `${month}-${String(total_days).padStart(2, '0')}`;
+
+  if (todayIST <= monthStart) {
+    return {
+      elapsed_working_days: 0,
+      checked_in_working_days: 0,
+      checked_in_all_workdays: true,
+      missing_checkin_dates: [],
+      covered_by_approved_leave_dates: [],
+      auto_marked_leave_dates: [],
+    };
+  }
+
+  // Evaluate only elapsed working days (< todayIST)
+  const effectiveEnd = todayIST <= monthEnd
+    ? (() => {
+        const [ty, tm, td] = todayIST.split('-').map(Number);
+        const prev = new Date(Date.UTC(ty, tm - 1, td - 1));
+        return prev.toISOString().slice(0, 10);
+      })()
+    : monthEnd;
+
+  let effectiveStart = monthStart;
+  if (userCreatedAt) {
+    const parsedCreated = new Date(userCreatedAt);
+    if (!Number.isNaN(parsedCreated.getTime())) {
+      const createdIstDate = getISTDateString(parsedCreated);
+      if (createdIstDate > effectiveStart) {
+        effectiveStart = createdIstDate;
+      }
+    }
+  }
+
+  if (effectiveEnd < effectiveStart) {
+    return {
+      elapsed_working_days: 0,
+      checked_in_working_days: 0,
+      checked_in_all_workdays: true,
+      missing_checkin_dates: [],
+      covered_by_approved_leave_dates: [],
+      auto_marked_leave_dates: [],
+    };
+  }
+
+  const checkedInDates = new Set<string>();
+  for (const r of attendanceRecords) {
+    if (r.work_date >= monthStart && r.work_date <= monthEnd) {
+      checkedInDates.add(r.work_date);
+    }
+  }
+
+  const approvedLeaveDates = new Set<string>();
+  for (const l of leaveApplications) {
+    if (l.status !== 'APPROVED') continue;
+    const ls = l.start_date < monthStart ? monthStart : l.start_date;
+    const le = l.end_date > monthEnd ? monthEnd : l.end_date;
+    if (!isValidYYYYMMDD(ls) || !isValidYYYYMMDD(le) || le < ls) continue;
+    const [sy, sm, sd] = ls.split('-').map(Number);
+    const [ey, em, ed] = le.split('-').map(Number);
+    const cur = new Date(Date.UTC(sy, sm - 1, sd));
+    const end = new Date(Date.UTC(ey, em - 1, ed));
+    while (cur <= end) {
+      if (cur.getUTCDay() !== 0) {
+        approvedLeaveDates.add(cur.toISOString().slice(0, 10));
+      }
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+  }
+
+  const [sy, sm, sd] = effectiveStart.split('-').map(Number);
+  const [ey, em, ed] = effectiveEnd.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+
+  let elapsedWorkingDays = 0;
+  let checkedInWorkingDays = 0;
+  const missingCheckinDates: string[] = [];
+  const coveredByApprovedLeaveDates: string[] = [];
+  const autoMarkedLeaveDates: string[] = [];
+
+  while (cur <= end) {
+    if (cur.getUTCDay() !== 0) {
+      elapsedWorkingDays += 1;
+      const dateStr = cur.toISOString().slice(0, 10);
+      if (checkedInDates.has(dateStr)) {
+        checkedInWorkingDays += 1;
+      } else {
+        missingCheckinDates.push(dateStr);
+        if (approvedLeaveDates.has(dateStr)) {
+          coveredByApprovedLeaveDates.push(dateStr);
+        } else {
+          autoMarkedLeaveDates.push(dateStr);
+        }
+      }
+    }
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+
+  return {
+    elapsed_working_days: elapsedWorkingDays,
+    checked_in_working_days: checkedInWorkingDays,
+    checked_in_all_workdays: missingCheckinDates.length === 0,
+    missing_checkin_dates: missingCheckinDates,
+    covered_by_approved_leave_dates: coveredByApprovedLeaveDates,
+    auto_marked_leave_dates: autoMarkedLeaveDates,
+  };
+}
+
 /**
  * Builds month-wise Leave, Late-Coming (Half Day), and Deduction summaries per employee for YYYY-MM.
  */
 export function buildLeaveMonthlySummaries(
   month: string,
-  users: Pick<User, 'id' | 'name' | 'role' | 'designation' | 'is_active'>[],
+  users: Pick<User, 'id' | 'name' | 'role' | 'designation' | 'is_active' | 'created_at'>[],
   attendanceRecords: AttendanceRecord[],
-  leaveApplications: LeaveApplication[]
+  leaveApplications: LeaveApplication[],
+  todayIST: string = getISTDateString()
 ): LeaveMonthlyEmployeeSummary[] {
   const map = new Map<string, LeaveMonthlyEmployeeSummary>();
+  const userCreatedAtMap = new Map<string, string | undefined>();
+  const userAttendanceMap = new Map<string, AttendanceRecord[]>();
+  const userLeavesMap = new Map<string, LeaveApplication[]>();
 
   const ensureSummary = (
     userId: string,
-    fallback: { name?: string; role?: UserRole; designation?: string; is_active?: boolean }
+    fallback: { name?: string; role?: UserRole; designation?: string; is_active?: boolean; created_at?: string }
   ) => {
+    if (fallback.created_at && !userCreatedAtMap.has(userId)) {
+      userCreatedAtMap.set(userId, fallback.created_at);
+    }
     let entry = map.get(userId);
     if (!entry) {
       entry = {
@@ -372,6 +522,11 @@ export function buildLeaveMonthlySummaries(
         user_designation: fallback.designation || '',
         is_active: fallback.is_active !== false,
         attendance_days: 0,
+        elapsed_working_days: 0,
+        checked_in_all_workdays: true,
+        missing_checkin_dates: [],
+        auto_marked_leave_days: 0,
+        auto_marked_leave_dates: [],
         late_half_days: 0,
         paid_half_days_used: 0,
         paid_half_days_remaining: PAID_HALF_DAY_ALLOWANCE,
@@ -396,6 +551,7 @@ export function buildLeaveMonthlySummaries(
       role: u.role,
       designation: u.designation,
       is_active: u.is_active,
+      created_at: u.created_at,
     });
   }
 
@@ -412,6 +568,9 @@ export function buildLeaveMonthlySummaries(
     if (r.is_half_day || isLateCheckInIST(r.check_in_at)) {
       entry.late_half_days += 1;
     }
+    const list = userAttendanceMap.get(r.user_id) || [];
+    list.push(r);
+    userAttendanceMap.set(r.user_id, list);
   }
 
   for (const l of leaveApplications) {
@@ -425,6 +584,10 @@ export function buildLeaveMonthlySummaries(
       is_active: true,
     });
 
+    const list = userLeavesMap.get(l.user_id) || [];
+    list.push(l);
+    userLeavesMap.set(l.user_id, list);
+
     if (l.status === 'APPROVED') {
       if (l.leave_type === 'MEDICAL') {
         entry.medical_used += monthDays;
@@ -437,6 +600,20 @@ export function buildLeaveMonthlySummaries(
   }
 
   for (const entry of map.values()) {
+    const missingCheck = checkMissingWorkdayCheckInsForUser(
+      month,
+      userCreatedAtMap.get(entry.user_id),
+      userAttendanceMap.get(entry.user_id) || [],
+      userLeavesMap.get(entry.user_id) || [],
+      todayIST
+    );
+
+    entry.elapsed_working_days = missingCheck.elapsed_working_days;
+    entry.checked_in_all_workdays = missingCheck.checked_in_all_workdays;
+    entry.missing_checkin_dates = missingCheck.missing_checkin_dates;
+    entry.auto_marked_leave_dates = missingCheck.auto_marked_leave_dates;
+    entry.auto_marked_leave_days = missingCheck.auto_marked_leave_dates.length;
+
     entry.paid_half_days_used = Math.min(PAID_HALF_DAY_ALLOWANCE, entry.late_half_days);
     entry.paid_half_days_remaining = Math.max(0, PAID_HALF_DAY_ALLOWANCE - entry.late_half_days);
     entry.unpaid_half_days = Math.max(0, entry.late_half_days - PAID_HALF_DAY_ALLOWANCE);
@@ -448,8 +625,33 @@ export function buildLeaveMonthlySummaries(
     entry.personal_excess = Math.max(0, entry.personal_used - PERSONAL_LEAVE_ALLOWANCE);
 
     entry.unpaid_deduction_days =
-      entry.medical_excess + entry.personal_excess + entry.unpaid_half_days * 0.5;
+      entry.medical_excess +
+      entry.personal_excess +
+      entry.unpaid_half_days * 0.5 +
+      entry.auto_marked_leave_days;
   }
 
   return Array.from(map.values()).sort((a, b) => a.user_name.localeCompare(b.user_name));
+}
+
+export function collectAutoMarkedLeaveEntries(
+  summaries: LeaveMonthlyEmployeeSummary[]
+): AutoMarkedLeaveEntry[] {
+  const entries: AutoMarkedLeaveEntry[] = [];
+  for (const s of summaries) {
+    for (const dateStr of s.auto_marked_leave_dates) {
+      entries.push({
+        user_id: s.user_id,
+        user_name: s.user_name,
+        user_role: s.user_role,
+        work_date: dateStr,
+        reason: 'No check-in logged on working day (Auto-marked as Leave)',
+      });
+    }
+  }
+  return entries.sort((a, b) => {
+    const dateCmp = b.work_date.localeCompare(a.work_date);
+    if (dateCmp !== 0) return dateCmp;
+    return a.user_name.localeCompare(b.user_name);
+  });
 }
