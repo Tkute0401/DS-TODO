@@ -18,15 +18,21 @@ export const PAID_HALF_DAY_ALLOWANCE = 4;
 
 /**
  * Determines whether a viewer is authorized to see a task.
- * - ADMIN: sees all tasks.
+ * - When a task is in `NEEDS_REVIEW` with an assigned `reviewer_id`, ONLY the assigned reviewer
+ *   and the task assignee can access/view it.
+ * - ADMIN: sees all other tasks.
  * - EMPLOYEE: sees only tasks assigned to themselves.
  * - MANAGER: sees tasks they created/assigned, tasks assigned to them, and employee/manager tasks,
  *   but NEVER tasks created by or assigned to an ADMIN (unless the manager themselves created it or is the assignee).
  */
 export function canUserAccessTask(
   viewer: { id: string; role: UserRole },
-  task: Pick<Task, 'creator_id' | 'assignee_id' | 'creator_role' | 'assignee_role'>
+  task: Pick<Task, 'creator_id' | 'assignee_id' | 'creator_role' | 'assignee_role'> &
+    Partial<Pick<Task, 'status' | 'reviewer_id'>>
 ): boolean {
+  if (task.status === 'NEEDS_REVIEW' && task.reviewer_id) {
+    return viewer.id === task.reviewer_id || viewer.id === task.assignee_id;
+  }
   if (viewer.role === 'ADMIN') return true;
   if (viewer.role === 'EMPLOYEE') return task.assignee_id === viewer.id;
 
@@ -38,6 +44,28 @@ export function canUserAccessTask(
     return false;
   }
   return true;
+}
+
+/**
+ * Determines whether a user is authorized to review/approve/request revisions on a task.
+ * When `reviewer_id` is assigned, only that specific reviewer may review it while pending review
+ * (and non-admin managers cannot override another manager's review).
+ */
+export function canUserReviewTask(
+  viewer: { id: string; role: UserRole },
+  task: Pick<Task, 'creator_id' | 'assignee_id' | 'creator_role' | 'assignee_role'> &
+    Partial<Pick<Task, 'status' | 'reviewer_id'>>
+): boolean {
+  if (viewer.role !== 'MANAGER' && viewer.role !== 'ADMIN') return false;
+  if (!canUserAccessTask(viewer, task)) return false;
+  if (task.reviewer_id) {
+    if (task.status === 'NEEDS_REVIEW' || viewer.role !== 'ADMIN') {
+      return task.reviewer_id === viewer.id;
+    }
+    return true;
+  }
+  if (viewer.role === 'ADMIN') return true;
+  return !(task.creator_role === 'MANAGER' && task.creator_id !== viewer.id);
 }
 
 /**

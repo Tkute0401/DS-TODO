@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
-import { canUserAccessTask } from '@/lib/attendance-utils';
+import { canUserAccessTask, canUserReviewTask } from '@/lib/attendance-utils';
 import { TaskStatus } from '@/types';
 
 export async function PATCH(
@@ -110,10 +110,13 @@ export async function PATCH(
       updates.deliverable_link = deliverable_link;
     }
 
-    // 1. Revision Request (Manager / Admin sending deliverable back to In Progress with feedback)
+    // 1. Revision Request (Assigned reviewer sending deliverable back to In Progress with feedback)
     if (revision_note) {
-      if (user.role !== 'MANAGER' && user.role !== 'ADMIN') {
-        return NextResponse.json({ error: 'Only managers and admins can request revisions' }, { status: 403 });
+      if (!canUserReviewTask(user, task)) {
+        return NextResponse.json(
+          { error: 'Only the assigned manager/reviewer can request revisions' },
+          { status: 403 }
+        );
       }
 
       updates.status = 'IN_PROGRESS';
@@ -152,24 +155,36 @@ export async function PATCH(
         updates.status = 'NEEDS_REVIEW';
         updates.review_started_at = new Date().toISOString();
 
-        // If employee selected a specific manager for review
-        if (reviewer_id) {
-          updates.reviewer_id = reviewer_id;
-          const assignedReviewer = await db.getUserById(reviewer_id);
-          if (assignedReviewer) {
-            await db.createNotification({
-              id: `n-${Date.now()}`,
-              user_id: assignedReviewer.id,
-              actor_id: user.id,
-              actor_name: user.name,
-              task_id: task.id,
-              type: 'NEEDS_REVIEW',
-              title: 'Deliverable Submitted for Review',
-              body: `${user.name} submitted "${task.title}" to you for verification.`,
-              is_read: false,
-              created_at: new Date().toISOString(),
-            });
+        // Validate and bind explicit reviewer if provided; otherwise bind creator if manager/admin
+        const effectiveReviewerId =
+          reviewer_id ||
+          task.reviewer_id ||
+          (task.creator_id !== user.id && (task.creator_role === 'MANAGER' || task.creator_role === 'ADMIN')
+            ? task.creator_id
+            : undefined);
+
+        if (effectiveReviewerId) {
+          const assignedReviewer = await db.getUserById(effectiveReviewerId);
+          if (
+            !assignedReviewer ||
+            assignedReviewer.is_active === false ||
+            (assignedReviewer.role !== 'MANAGER' && assignedReviewer.role !== 'ADMIN')
+          ) {
+            return NextResponse.json({ error: 'Invalid reviewer selected' }, { status: 400 });
           }
+          updates.reviewer_id = assignedReviewer.id;
+          await db.createNotification({
+            id: `n-${Date.now()}`,
+            user_id: assignedReviewer.id,
+            actor_id: user.id,
+            actor_name: user.name,
+            task_id: task.id,
+            type: 'NEEDS_REVIEW',
+            title: 'Deliverable Submitted for Review',
+            body: `${user.name} submitted "${task.title}" to you for verification.`,
+            is_read: false,
+            created_at: new Date().toISOString(),
+          });
         } else if (task.creator_id === user.id) {
           // If employee created the task themselves without selecting a reviewer, alert active managers and admins!
           const allUsers = await db.getAllUsers();
@@ -206,6 +221,12 @@ export async function PATCH(
           });
         }
       } else if (newStatus === 'DONE') {
+        if (task.status === 'NEEDS_REVIEW' && !canUserReviewTask(user, task)) {
+          return NextResponse.json(
+            { error: 'Only the assigned manager/reviewer can approve this task' },
+            { status: 403 }
+          );
+        }
         // Officially approved
         updates.status = 'DONE';
         updates.completed_at = new Date().toISOString();

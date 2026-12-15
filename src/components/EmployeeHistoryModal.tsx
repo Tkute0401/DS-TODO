@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Task, User } from '@/types';
+import { canUserReviewTask } from '@/lib/attendance-utils';
 import { 
   X, 
   Search, 
@@ -54,17 +55,7 @@ export function EmployeeHistoryModal({
 
   const PAGE_SIZE = 5;
 
-  const canReviewTask = (t: Task) => {
-    if (currentUser.role === 'ADMIN') return true;
-    if (currentUser.role === 'MANAGER') {
-      const creator = allUsers.find((u) => u.id === t.creator_id);
-      const isCreatorManager = t.creator_role === 'MANAGER' || creator?.role === 'MANAGER';
-      if (isCreatorManager && t.creator_id !== currentUser.id) return false;
-      if (t.reviewer_id && t.reviewer_id !== currentUser.id) return false;
-      return true;
-    }
-    return false;
-  };
+  const canReviewTask = (t: Task) => canUserReviewTask(currentUser, t);
 
   useEffect(() => {
     setIsMounted(true);

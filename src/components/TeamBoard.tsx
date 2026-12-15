@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { EmployeeHistoryModal } from './EmployeeHistoryModal';
 import { AttendanceReportPanel } from './AttendanceReportPanel';
+import { canUserReviewTask } from '@/lib/attendance-utils';
 
 interface TeamBoardProps {
   currentUser: User;
@@ -63,23 +64,7 @@ export function TeamBoard({
   const [extendDateInput, setExtendDateInput] = useState<string>('');
 
   // Check if current user is authorized to review/revise this task
-  const canReviewTask = (t: Task) => {
-    if (currentUser.role === 'ADMIN') return true;
-    if (currentUser.role === 'MANAGER') {
-      // If task was created by another manager, only Admin can review
-      const creator = allUsers.find((u) => u.id === t.creator_id);
-      const isCreatorManager = t.creator_role === 'MANAGER' || creator?.role === 'MANAGER';
-      if (isCreatorManager && t.creator_id !== currentUser.id) {
-        return false;
-      }
-      // If a specific reviewer was assigned by employee, only that reviewer or admin can review
-      if (t.reviewer_id && t.reviewer_id !== currentUser.id) {
-        return false;
-      }
-      return true;
-    }
-    return false;
-  };
+  const canReviewTask = (t: Task) => canUserReviewTask(currentUser, t);
 
   // Review queue: tasks pending verification authorized for current user
   const reviewTasks = allTasks.filter((t) => t.status === 'NEEDS_REVIEW' && canReviewTask(t));

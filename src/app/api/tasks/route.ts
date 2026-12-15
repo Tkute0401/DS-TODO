@@ -19,14 +19,11 @@ export async function GET(req: Request) {
     return NextResponse.json({ tasks });
   }
 
-  // Admins see the global board; Managers see everything except Admin tasks
+  // Filter tasks per role & assigned-reviewer rules (only assigned reviewer + assignee see NEEDS_REVIEW tasks)
   const tasks = await db.getAllTasks();
-  if (user.role === 'MANAGER') {
-    return NextResponse.json({
-      tasks: tasks.filter((t) => canUserAccessTask(user, t)),
-    });
-  }
-  return NextResponse.json({ tasks });
+  return NextResponse.json({
+    tasks: tasks.filter((t) => canUserAccessTask(user, t)),
+  });
 }
 
 export async function POST(req: Request) {

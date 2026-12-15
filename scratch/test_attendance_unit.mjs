@@ -5,6 +5,7 @@ import {
   calculateDurationMinutes,
   calculateHaversineDistanceMeters,
   canUserAccessTask,
+  canUserReviewTask,
   checkMissingWorkdayCheckInsForUser,
   collectAutoMarkedLeaveEntries,
   countLeaveWorkingDays,
@@ -298,5 +299,36 @@ assert.equal(autoLeaveSummaries[0].unpaid_deduction_days, 2);
 const collected = collectAutoMarkedLeaveEntries(autoLeaveSummaries);
 assert.equal(collected.length, 2);
 assert.equal(collected[0].work_date, '2026-12-03');
+
+console.log('--- 7. Testing Assigned Reviewer Isolation (canUserAccessTask & canUserReviewTask) ---');
+const mgrA = { id: 'm1', role: 'MANAGER' };
+const mgrB = { id: 'm2', role: 'MANAGER' };
+const adminU = { id: 'a1', role: 'ADMIN' };
+const empU = { id: 'e1', role: 'EMPLOYEE' };
+
+const reviewTaskAssignedToMgrA = {
+  creator_id: 'e1',
+  creator_role: 'EMPLOYEE',
+  assignee_id: 'e1',
+  assignee_role: 'EMPLOYEE',
+  reviewer_id: 'm1',
+  status: 'NEEDS_REVIEW',
+};
+
+assert.equal(canUserAccessTask(empU, reviewTaskAssignedToMgrA), true);
+assert.equal(canUserAccessTask(mgrA, reviewTaskAssignedToMgrA), true);
+assert.equal(canUserAccessTask(mgrB, reviewTaskAssignedToMgrA), false);
+assert.equal(canUserAccessTask(adminU, reviewTaskAssignedToMgrA), false);
+
+assert.equal(canUserReviewTask(empU, reviewTaskAssignedToMgrA), false);
+assert.equal(canUserReviewTask(mgrA, reviewTaskAssignedToMgrA), true);
+assert.equal(canUserReviewTask(mgrB, reviewTaskAssignedToMgrA), false);
+assert.equal(canUserReviewTask(adminU, reviewTaskAssignedToMgrA), false);
+
+// Once approved (DONE), normal visibility returns cleanly for admin & creator-team while blocking other managers from re-review
+const doneTaskReviewedByMgrA = { ...reviewTaskAssignedToMgrA, status: 'DONE' };
+assert.equal(canUserAccessTask(mgrA, doneTaskReviewedByMgrA), true);
+assert.equal(canUserAccessTask(adminU, doneTaskReviewedByMgrA), true);
+assert.equal(canUserReviewTask(mgrB, doneTaskReviewedByMgrA), false);
 
 console.log('PASS: All attendance unit tests passed!');
