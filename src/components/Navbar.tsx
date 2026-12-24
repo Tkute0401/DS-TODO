@@ -174,12 +174,12 @@ export function Navbar({
         {/* Brand & Animated Mascot */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <img
-            src="/ds-logo.png"
+            src="/ds-logo-mark.png"
             alt="Digital Supremacy"
             className="nav-brand-logo"
             style={{
-              height: '24px',
-              width: 'auto',
+              height: '28px',
+              width: '28px',
               objectFit: 'contain',
               display: 'block',
             }}
@@ -735,7 +735,7 @@ export function Navbar({
             {/* Drawer Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-subtle)', marginBottom: '1rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <img src="/ds-logo.png" alt="Digital Supremacy" style={{ height: '20px', width: 'auto' }} />
+                <img src="/ds-logo-mark.png" alt="Digital Supremacy" className="nav-brand-logo" style={{ height: '24px', width: '24px', objectFit: 'contain' }} />
                 <span className="pill-badge" style={{ fontSize: '0.62rem', padding: '0.1rem 0.45rem', fontWeight: 750, color: 'var(--accent-theme)' }}>
                   PERFORMANCE OS
                 </span>

@@ -27,6 +27,7 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "any" },
+      { url: "/icons/favicon-32x32.png", type: "image/png", sizes: "32x32" },
       { url: "/icons/icon-192x192.png", type: "image/png", sizes: "192x192" },
       { url: "/icons/icon-512x512.png", type: "image/png", sizes: "512x512" },
     ],
@@ -50,6 +51,7 @@ export default function RootLayout({
     <html lang="en" data-theme="OBSIDIAN" className={`${geistSans.variable} ${geistMono.variable}`}>
       <head>
         <link rel="icon" href="/favicon.ico" sizes="any" />
+        <link rel="icon" href="/icons/favicon-32x32.png" type="image/png" sizes="32x32" />
         <link rel="icon" href="/icons/icon-192x192.png" type="image/png" sizes="192x192" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <script

@@ -277,7 +277,7 @@ export function SettingsDrawer({
             await reg.showNotification('Digital Supremacy', {
               body: 'Notifications are now enabled on this device.',
               icon: '/icons/icon-192x192.png',
-              badge: '/icons/icon-192x192.png',
+              badge: '/icons/badge-96x96.png',
               tag: 'ds-notif-enabled',
               data: { url: '/' },
             });
@@ -307,7 +307,7 @@ export function SettingsDrawer({
         await reg.showNotification('Test Alert · Digital Supremacy', {
           body: 'You will see task, blocker, and review alerts here.',
           icon: '/icons/icon-192x192.png',
-          badge: '/icons/icon-192x192.png',
+          badge: '/icons/badge-96x96.png',
           tag: 'ds-notif-test',
           data: { url: '/' },
         });
