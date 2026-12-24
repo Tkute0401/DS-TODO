@@ -51,6 +51,9 @@ export default function App() {
   const [celebratingKudos, setCelebratingKudos] = useState<{ badge: KudosType; taskTitle: string; managerName: string } | null>(null);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [toastError, setToastError] = useState<string | null>(null);
+  const [inAppNotifToast, setInAppNotifToast] = useState<NotificationItem | null>(null);
+  const seenNotifIdsRef = React.useRef<Set<string> | null>(null);
+  const notifToastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showErrorToast = useCallback((msg: string) => {
     setToastError(msg);
@@ -99,7 +102,61 @@ export default function App() {
       // 4. Fetch Notifications
       const nRes = await fetch('/api/notifications');
       const nData = await nRes.json();
-      if (nData.notifications) setNotifications(nData.notifications);
+      if (nData.notifications) {
+        const incoming: NotificationItem[] = nData.notifications;
+        setNotifications(incoming);
+        // Show in-app toast only for newly arrived unread notifications (skip initial load)
+        if (seenNotifIdsRef.current === null) {
+          seenNotifIdsRef.current = new Set(incoming.map((n) => n.id));
+        } else {
+          const newestUnread = incoming.find((n) => !n.is_read && !seenNotifIdsRef.current!.has(n.id));
+          incoming.forEach((n) => seenNotifIdsRef.current!.add(n.id));
+          if (newestUnread) {
+            setInAppNotifToast(newestUnread);
+            playSound.pop(currentUser.sound_enabled);
+            if (notifToastTimerRef.current) clearTimeout(notifToastTimerRef.current);
+            notifToastTimerRef.current = setTimeout(() => setInAppNotifToast(null), 5000);
+
+            // Also surface in phone/OS notification shade when browser permission is granted
+            if (
+              currentUser.push_notifications !== false &&
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              const targetUrl =
+                newestUnread.type === 'LEAVE_REQUESTED' || newestUnread.type === 'LEAVE_STATUS'
+                  ? '/?view=leaves'
+                  : (newestUnread.type === 'NEEDS_REVIEW' || newestUnread.type === 'TASK_BLOCKED') &&
+                      (currentUser.role === 'ADMIN' || currentUser.role === 'MANAGER')
+                    ? '/?view=team'
+                    : '/?view=my';
+              if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.ready
+                  .then((reg) =>
+                    reg.showNotification(newestUnread.title, {
+                      body: newestUnread.body,
+                      icon: '/icons/icon-192x192.png',
+                      badge: '/icons/icon-192x192.png',
+                      tag: newestUnread.id,
+                      data: { url: targetUrl },
+                    })
+                  )
+                  .catch(() => {});
+              } else {
+                try {
+                  new Notification(newestUnread.title, {
+                    body: newestUnread.body,
+                    icon: '/icons/icon-192x192.png',
+                  });
+                } catch {
+                  // Ignore OS notification errors
+                }
+              }
+            }
+          }
+        }
+      }
 
       // 5. Fetch Client Deliverables for task creation & quick linkage
       const cRes = await fetch('/api/clients');
@@ -1345,12 +1402,78 @@ export default function App() {
         />
       )}
 
+      {/* In-App PWA Notification Toast (Safe-Area Aware on Mobile) */}
+      {inAppNotifToast && (
+        <div
+          className="in-app-notif-toast glass-panel"
+          role="status"
+          onClick={() => {
+            const n = inAppNotifToast;
+            setInAppNotifToast(null);
+            if (notifToastTimerRef.current) clearTimeout(notifToastTimerRef.current);
+            handleNotificationClick(n);
+          }}
+          style={{
+            padding: '0.8rem 0.95rem',
+            borderRadius: '16px',
+            border: '1.5px solid var(--border-active)',
+            borderLeft: inAppNotifToast.type === 'TASK_BLOCKED' ? '4px solid var(--accent-red)' : '4px solid var(--accent-theme)',
+            background: 'var(--bg-card)',
+            boxShadow: 'inset 1.5px 1.5px 3px var(--clay-highlight), 0 14px 36px rgba(0, 0, 0, 0.35)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '0.65rem',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ marginTop: '2px', flexShrink: 0 }}>
+            {inAppNotifToast.type === 'TASK_BLOCKED' ? (
+              <ShieldAlert size={16} color="var(--accent-red)" />
+            ) : inAppNotifToast.type === 'BLOCKER_RESOLVED' ? (
+              <CheckCircle2 size={16} color="var(--accent-green)" />
+            ) : (
+              <Zap size={16} color="var(--accent-theme)" />
+            )}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 750, color: 'var(--text-main)' }}>
+              {inAppNotifToast.title}
+            </div>
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.15rem', lineHeight: 1.35 }}>
+              {inAppNotifToast.body}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={(e) => {
+              e.stopPropagation();
+              setInAppNotifToast(null);
+              if (notifToastTimerRef.current) clearTimeout(notifToastTimerRef.current);
+            }}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-dim)',
+              minWidth: '24px',
+              minHeight: '24px',
+              padding: 0,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Lightweight Non-Blocking Error Toast Notification */}
       {toastError && (
         <div
+          className="toast-error-banner"
           style={{
             position: 'fixed',
-            bottom: '1.5rem',
+            bottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.5rem)',
             right: '1.5rem',
             maxWidth: '380px',
             background: 'rgba(239, 68, 68, 0.95)',

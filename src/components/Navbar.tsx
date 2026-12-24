@@ -72,10 +72,42 @@ export function Navbar({
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileDrawer, setShowMobileDrawer] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const [notifOpenedAt, setNotifOpenedAt] = useState(0);
+  const notifRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setIsMounted(true);
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 640px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
   }, []);
+
+  useEffect(() => {
+    if (!showNotifications || isMobile) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setShowNotifications(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showNotifications, isMobile]);
+
+  const formatTimeAgo = (iso?: string) => {
+    if (!iso || !notifOpenedAt) return '';
+    const diffMs = notifOpenedAt - new Date(iso).getTime();
+    if (!Number.isFinite(diffMs) || diffMs < 60000) return 'Just now';
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    return `${days}d ago`;
+  };
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   React.useEffect(() => {
@@ -349,9 +381,18 @@ export function Navbar({
           </button>
 
           {/* Notifications Bell */}
-          <div style={{ position: 'relative' }}>
+          <div ref={notifRef} style={{ position: 'relative' }}>
             <button
-              onClick={() => setShowNotifications(!showNotifications)}
+              type="button"
+              onClick={() => {
+                setShowNotifications((prev) => {
+                  const next = !prev;
+                  if (next) setNotifOpenedAt(Date.now());
+                  return next;
+                });
+                setShowUserMenu(false);
+              }}
+              aria-label="Notifications"
               style={{ 
                 position: 'relative', 
                 width: '38px', 
@@ -388,85 +429,154 @@ export function Navbar({
               )}
             </button>
 
-            {/* Notifications Dropdown */}
-            {showNotifications && (
-              <div 
-                className="glass-panel"
-                style={{
-                  position: 'absolute',
-                  right: 0,
-                  top: '46px',
-                  width: '320px',
-                  maxHeight: '400px',
-                  overflowY: 'auto',
-                  padding: '0.85rem',
-                  borderRadius: '18px',
-                  boxShadow: 'inset 1.5px 1.5px 3px var(--clay-highlight), 0 16px 36px rgba(45, 39, 36, 0.12)',
-                  zIndex: 100
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', paddingBottom: '0.45rem', borderBottom: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontWeight: 750, fontSize: '0.86rem', color: 'var(--text-main)' }}>Notifications</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }} className="tabular-numbers">{unreadCount} unread</span>
-                    {unreadCount > 0 && onMarkAllNotificationsRead && (
-                      <button
-                        type="button"
-                        onClick={onMarkAllNotificationsRead}
+            {/* Notifications Dropdown (Desktop) / Safe-Area Portal Sheet (Mobile) */}
+            {showNotifications && (() => {
+              const notificationsContent = (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', paddingBottom: '0.45rem', borderBottom: '1px solid var(--border-subtle)', gap: '0.5rem' }}>
+                    <span style={{ fontWeight: 750, fontSize: '0.88rem', color: 'var(--text-main)' }}>Notifications</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }} className="tabular-numbers">{unreadCount} unread</span>
+                      {unreadCount > 0 && onMarkAllNotificationsRead && (
+                        <button
+                          type="button"
+                          onClick={onMarkAllNotificationsRead}
+                          style={{
+                            fontSize: '0.72rem',
+                            color: 'var(--accent-theme)',
+                            background: 'transparent',
+                            border: 'none',
+                            minHeight: '28px',
+                            padding: '0 0.25rem',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                          }}
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                      {isMobile && (
+                        <button
+                          type="button"
+                          onClick={() => setShowNotifications(false)}
+                          aria-label="Close Notifications"
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            minHeight: '28px',
+                            minWidth: '28px',
+                            padding: 0,
+                            borderRadius: '8px',
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--text-dim)',
+                          }}
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '1.75rem 1rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+                      No notifications yet!
+                    </div>
+                  ) : (
+                    notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (onNotificationClick) {
+                            onNotificationClick(n);
+                          } else {
+                            onMarkNotificationRead(n.id);
+                          }
+                          setShowNotifications(false);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (onNotificationClick) {
+                              onNotificationClick(n);
+                            } else {
+                              onMarkNotificationRead(n.id);
+                            }
+                            setShowNotifications(false);
+                          }
+                        }}
                         style={{
-                          fontSize: '0.7rem',
-                          color: 'var(--accent-theme)',
-                          background: 'transparent',
-                          border: 'none',
-                          padding: '0 0.2rem',
+                          padding: '0.7rem 0.75rem',
+                          minHeight: '48px',
+                          borderRadius: '12px',
+                          background: n.is_read ? 'transparent' : 'var(--support-pill)',
+                          borderLeft: n.is_read ? '3px solid transparent' : '3px solid var(--accent-theme)',
+                          marginBottom: '0.4rem',
                           cursor: 'pointer',
-                          fontWeight: 700,
+                          fontSize: '0.85rem',
+                          transition: 'background 0.15s ease',
                         }}
                       >
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {notifications.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-                    No notifications yet!
-                  </div>
-                ) : (
-                  notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      onClick={() => {
-                        if (onNotificationClick) {
-                          onNotificationClick(n);
-                        } else {
-                          onMarkNotificationRead(n.id);
-                        }
-                        setShowNotifications(false);
-                      }}
-                      style={{
-                        padding: '0.65rem',
-                        borderRadius: '12px',
-                        background: n.is_read ? 'transparent' : 'var(--support-pill)',
-                        borderLeft: n.is_read ? 'none' : '3px solid var(--accent-theme)',
-                        marginBottom: '0.4rem',
-                        cursor: 'pointer',
-                        fontSize: '0.85rem'
-                      }}
-                    >
-                      <div style={{ fontWeight: 650, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                        {n.type === 'TASK_BLOCKED' && <ShieldAlert size={14} color="var(--accent-red)" />}
-                        {n.type === 'BLOCKER_RESOLVED' && <CheckCircle2 size={14} color="var(--accent-green)" />}
-                        {n.title}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                          <div style={{ fontWeight: 650, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+                            {n.type === 'TASK_BLOCKED' && <ShieldAlert size={14} color="var(--accent-red)" style={{ flexShrink: 0 }} />}
+                            {n.type === 'BLOCKER_RESOLVED' && <CheckCircle2 size={14} color="var(--accent-green)" style={{ flexShrink: 0 }} />}
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                          </div>
+                          {n.created_at && (
+                            <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', flexShrink: 0 }} className="tabular-numbers">
+                              {formatTimeAgo(n.created_at)}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginTop: '0.2rem', lineHeight: 1.38 }}>
+                          {n.body}
+                        </div>
                       </div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginTop: '0.2rem' }}>
-                        {n.body}
-                      </div>
+                    ))
+                  )}
+                </>
+              );
+
+              if (isMobile && isMounted) {
+                return createPortal(
+                  <div
+                    className="mobile-popover-overlay"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget) setShowNotifications(false);
+                    }}
+                  >
+                    <div className="mobile-popover-card" onClick={(e) => e.stopPropagation()}>
+                      {notificationsContent}
                     </div>
-                  ))
-                )}
-              </div>
-            )}
+                  </div>,
+                  document.body
+                );
+              }
+
+              return (
+                <div
+                  className="glass-panel"
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: '46px',
+                    width: '320px',
+                    maxWidth: 'calc(100vw - 1.5rem)',
+                    maxHeight: '420px',
+                    overflowY: 'auto',
+                    padding: '0.85rem',
+                    borderRadius: '18px',
+                    boxShadow: 'inset 1.5px 1.5px 3px var(--clay-highlight), 0 16px 36px rgba(45, 39, 36, 0.12)',
+                    zIndex: 100,
+                    animation: 'bubble-pop-in 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
+                  }}
+                >
+                  {notificationsContent}
+                </div>
+              );
+            })()}
           </div>
 
           {/* User Profile Avatar / Quick Switcher (Desktop) */}

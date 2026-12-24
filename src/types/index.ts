@@ -104,6 +104,15 @@ export interface KudosItem {
   created_at: string;
 }
 
+export interface PushSubscriptionRecord {
+  id: string;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  created_at: string;
+}
+
 export interface ClientDeliverable {
   id: string;
   client_name: string;

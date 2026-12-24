@@ -10,6 +10,7 @@ import {
   AttendanceRecord,
   OfficeLocationConfig,
   LeaveApplication,
+  PushSubscriptionRecord,
 } from '@/types';
 import { getMonthWorkingDaysInfo, isLateCheckInIST } from './attendance-utils';
 
@@ -143,6 +144,7 @@ export class InMemoryDB {
   officeConfig: OfficeLocationConfig | null = null;
   attendanceRecords: AttendanceRecord[] = [];
   leaveApplications: LeaveApplication[] = [];
+  pushSubscriptions: PushSubscriptionRecord[] = [];
 
   async getUserByEmail(email: string, includeInactive = false) {
     return this.users.find((u) => u.email.toLowerCase() === email.toLowerCase() && (includeInactive || u.is_active));
@@ -332,6 +334,28 @@ export class InMemoryDB {
   async createNotification(notif: NotificationItem) {
     this.notifications.unshift(notif);
     return notif;
+  }
+
+  async savePushSubscription(sub: PushSubscriptionRecord): Promise<PushSubscriptionRecord> {
+    const idx = this.pushSubscriptions.findIndex((s) => s.endpoint === sub.endpoint);
+    if (idx !== -1) {
+      this.pushSubscriptions[idx] = { ...this.pushSubscriptions[idx], ...sub };
+      return this.pushSubscriptions[idx];
+    }
+    this.pushSubscriptions.push(sub);
+    return sub;
+  }
+
+  async getPushSubscriptionsForUser(userId: string): Promise<PushSubscriptionRecord[]> {
+    return this.pushSubscriptions.filter((s) => s.user_id === userId);
+  }
+
+  async deletePushSubscription(endpoint: string, userId?: string): Promise<boolean> {
+    const before = this.pushSubscriptions.length;
+    this.pushSubscriptions = this.pushSubscriptions.filter(
+      (s) => !(s.endpoint === endpoint && (!userId || s.user_id === userId))
+    );
+    return this.pushSubscriptions.length < before;
   }
 
   async markNotificationRead(id: string) {
@@ -770,6 +794,18 @@ class NeonDB {
       `;
       await this.sql`CREATE INDEX IF NOT EXISTS idx_leaves_user_dates ON leave_applications (user_id, start_date, end_date);`;
 
+      await this.sql`
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          endpoint TEXT UNIQUE NOT NULL,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `;
+      await this.sql`CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions (user_id);`;
+
       // Seed initial admin if users table is empty
       const existing = (await this.sql`SELECT COUNT(*)::int AS count FROM users;`) as unknown as { count: number }[];
       if (existing[0]?.count === 0) {
@@ -835,6 +871,7 @@ class NeonDB {
         password_hash = ${merged.password_hash || current.password_hash || 'password123'},
         theme_skin = ${merged.theme_skin},
         sound_enabled = ${merged.sound_enabled},
+        push_notifications = ${merged.push_notifications !== undefined ? merged.push_notifications : true},
         is_active = ${merged.is_active !== undefined ? merged.is_active : true},
         is_on_leave = ${merged.is_on_leave},
         current_streak = ${merged.current_streak}
@@ -1093,7 +1130,66 @@ class NeonDB {
       INSERT INTO notifications (id, user_id, actor_id, actor_name, task_id, type, title, body, is_read)
       VALUES (${notif.id}, ${notif.user_id}, ${notif.actor_id}, ${notif.actor_name || null}, ${notif.task_id || null}, ${notif.type}, ${notif.title}, ${notif.body}, false);
     `;
+    try {
+      const recipient = await this.getUserById(notif.user_id);
+      if (recipient && recipient.push_notifications !== false) {
+        const subs = await this.getPushSubscriptionsForUser(notif.user_id);
+        if (subs.length > 0) {
+          const url =
+            notif.type === 'LEAVE_REQUESTED' || notif.type === 'LEAVE_STATUS'
+              ? '/?view=leaves'
+              : (notif.type === 'NEEDS_REVIEW' || notif.type === 'TASK_BLOCKED') &&
+                  (recipient.role === 'ADMIN' || recipient.role === 'MANAGER')
+                ? '/?view=team'
+                : '/?view=my';
+          const { dispatchWebPush } = await import('./push');
+          await dispatchWebPush(
+            subs,
+            { title: notif.title, body: notif.body, url, tag: notif.id },
+            (endpoint) => this.deletePushSubscription(endpoint)
+          );
+        }
+      }
+    } catch {
+      // Never block notification creation if Web Push fails
+    }
     return notif;
+  }
+
+  async savePushSubscription(sub: PushSubscriptionRecord): Promise<PushSubscriptionRecord> {
+    await this.ensureSchema();
+    await this.sql`
+      INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth)
+      VALUES (${sub.id}, ${sub.user_id}, ${sub.endpoint}, ${sub.p256dh}, ${sub.auth})
+      ON CONFLICT (endpoint) DO UPDATE SET
+        user_id = EXCLUDED.user_id,
+        p256dh = EXCLUDED.p256dh,
+        auth = EXCLUDED.auth;
+    `;
+    return sub;
+  }
+
+  async getPushSubscriptionsForUser(userId: string): Promise<PushSubscriptionRecord[]> {
+    await this.ensureSchema();
+    const rows = (await this.sql`
+      SELECT id, user_id, endpoint, p256dh, auth, created_at
+      FROM push_subscriptions
+      WHERE user_id = ${userId};
+    `) as unknown as PushSubscriptionRecord[];
+    return rows.map((r) => ({
+      ...r,
+      created_at: toIsoString(r.created_at) || new Date().toISOString(),
+    }));
+  }
+
+  async deletePushSubscription(endpoint: string, userId?: string): Promise<boolean> {
+    await this.ensureSchema();
+    if (userId) {
+      await this.sql`DELETE FROM push_subscriptions WHERE endpoint = ${endpoint} AND user_id = ${userId};`;
+    } else {
+      await this.sql`DELETE FROM push_subscriptions WHERE endpoint = ${endpoint};`;
+    }
+    return true;
   }
 
   async markNotificationRead(id: string) {

@@ -8,6 +8,8 @@ import {
   User as UserIcon, 
   Palette, 
   Volume2, 
+  Bell,
+  BellOff,
   Shield, 
   UserPlus, 
   Calendar, 
@@ -68,6 +70,12 @@ export function SettingsDrawer({
   const [phone, setPhone] = useState(user.phone || '');
   const [themeSkin, setThemeSkin] = useState<ThemeSkin>(user.theme_skin || 'OBSIDIAN');
   const [soundEnabled, setSoundEnabled] = useState(user.sound_enabled);
+  const [pushNotifications, setPushNotifications] = useState(user.push_notifications !== false);
+  const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [notifStatusMsg, setNotifStatusMsg] = useState<string | null>(null);
   const [isOnLeave, setIsOnLeave] = useState(user.is_on_leave);
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -207,6 +215,114 @@ export function SettingsDrawer({
     }
   };
 
+  const urlBase64ToUint8Array = (base64String: string) => {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i++) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  };
+
+  const subscribeDeviceToPush = async (): Promise<boolean> => {
+    const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+    if (!vapidKey || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return false;
+    }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (!reg.pushManager) return false;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+      }
+      const res = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleRequestNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifPermission('unsupported');
+      return;
+    }
+    setNotifStatusMsg(null);
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPermission(result);
+      if (result === 'granted') {
+        setPushNotifications(true);
+        await onUpdateProfile({ push_notifications: true });
+        const pushSubscribed = await subscribeDeviceToPush();
+        setNotifStatusMsg(
+          pushSubscribed
+            ? 'Background phone push notifications enabled on this device.'
+            : 'Phone & browser notifications enabled.'
+        );
+        playSound.pop(soundEnabled);
+        try {
+          if ('serviceWorker' in navigator) {
+            const reg = await navigator.serviceWorker.ready;
+            await reg.showNotification('Digital Supremacy', {
+              body: 'Notifications are now enabled on this device.',
+              icon: '/icons/icon-192x192.png',
+              badge: '/icons/icon-192x192.png',
+              tag: 'ds-notif-enabled',
+              data: { url: '/' },
+            });
+          } else {
+            new Notification('Digital Supremacy', {
+              body: 'Notifications are now enabled on this device.',
+              icon: '/icons/icon-192x192.png',
+            });
+          }
+        } catch {
+          // Ignore preview notification failure
+        }
+      } else if (result === 'denied') {
+        setNotifStatusMsg('Blocked by your browser. Open site settings to allow notifications.');
+      }
+    } catch {
+      setNotifStatusMsg('Could not request notification permission.');
+    }
+  };
+
+  const handleTestNotification = async () => {
+    setNotifStatusMsg(null);
+    try {
+      await subscribeDeviceToPush();
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification('Test Alert · Digital Supremacy', {
+          body: 'You will see task, blocker, and review alerts here.',
+          icon: '/icons/icon-192x192.png',
+          badge: '/icons/icon-192x192.png',
+          tag: 'ds-notif-test',
+          data: { url: '/' },
+        });
+      } else {
+        new Notification('Test Alert · Digital Supremacy', {
+          body: 'You will see task, blocker, and review alerts here.',
+          icon: '/icons/icon-192x192.png',
+        });
+      }
+      setNotifStatusMsg('Test notification sent.');
+    } catch {
+      setNotifStatusMsg('Could not display test notification on this device.');
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -217,6 +333,7 @@ export function SettingsDrawer({
         phone,
         theme_skin: themeSkin,
         sound_enabled: soundEnabled,
+        push_notifications: pushNotifications,
         is_on_leave: isOnLeave,
       };
       if (newPassword.trim()) {
@@ -657,6 +774,90 @@ export function SettingsDrawer({
               <span style={{ fontSize: '0.73rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
                 Freezes your streak and alerts colleagues you are away.
               </span>
+
+              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '0.7rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-main)', fontSize: '0.86rem', fontWeight: 600 }}>
+                    {notifPermission === 'denied' || notifPermission === 'unsupported' ? (
+                      <BellOff size={16} color="var(--accent-red)" />
+                    ) : (
+                      <Bell size={16} color="var(--accent-theme)" />
+                    )}
+                    Phone &amp; Browser Notifications
+                  </span>
+                  {notifPermission === 'granted' && (
+                    <input
+                      type="checkbox"
+                      checked={pushNotifications}
+                      onChange={(e) => setPushNotifications(e.target.checked)}
+                      aria-label="Toggle phone and browser notifications"
+                      style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--accent-theme)' }}
+                    />
+                  )}
+                </div>
+
+                {notifPermission === 'default' && (
+                  <button
+                    type="button"
+                    onClick={handleRequestNotifications}
+                    style={{
+                      width: '100%',
+                      minHeight: '38px',
+                      borderRadius: '11px',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--accent-theme)',
+                      color: 'var(--accent-theme)',
+                    }}
+                  >
+                    <Bell size={14} />
+                    <span>Allow Notifications</span>
+                  </button>
+                )}
+
+                {notifPermission === 'granted' && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.73rem', color: 'var(--accent-green)', fontWeight: 650 }}>
+                      Allowed in browser
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleTestNotification}
+                      style={{
+                        minHeight: '30px',
+                        padding: '0.2rem 0.65rem',
+                        borderRadius: '9px',
+                        fontSize: '0.74rem',
+                        fontWeight: 650,
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-main)',
+                      }}
+                    >
+                      Send Test Alert
+                    </button>
+                  </div>
+                )}
+
+                {notifPermission === 'denied' && (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--accent-red)', lineHeight: 1.4 }}>
+                    Blocked by your browser. Tap the lock/settings icon in the address bar (or open Phone Settings &rarr; Apps &rarr; Browser/App &rarr; Notifications) and set it to <strong>Allow</strong>, then reopen Settings.
+                  </div>
+                )}
+
+                {notifPermission === 'unsupported' && (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', lineHeight: 1.4 }}>
+                    Not supported in this browser tab. On iPhone/iPad (iOS 16.4+), tap <strong>Share &rarr; Add to Home Screen</strong> first to enable notifications.
+                  </div>
+                )}
+
+                {notifStatusMsg && (
+                  <div style={{ fontSize: '0.73rem', color: 'var(--accent-theme)', fontWeight: 600 }}>
+                    {notifStatusMsg}
+                  </div>
+                )}
+              </div>
             </div>
 
             <button

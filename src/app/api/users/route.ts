@@ -86,6 +86,7 @@ export async function PATCH(req: Request) {
     if (updates.phone !== undefined) allowedUpdates.phone = updates.phone;
     if (updates.theme_skin !== undefined) allowedUpdates.theme_skin = updates.theme_skin;
     if (updates.sound_enabled !== undefined) allowedUpdates.sound_enabled = Boolean(updates.sound_enabled);
+    if (updates.push_notifications !== undefined) allowedUpdates.push_notifications = Boolean(updates.push_notifications);
     if (updates.is_on_leave !== undefined) allowedUpdates.is_on_leave = Boolean(updates.is_on_leave);
 
     if (updates.password && typeof updates.password === 'string') {

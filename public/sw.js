@@ -1,5 +1,5 @@
 // Digital Supremacy Performance OS PWA Service Worker
-const CACHE_NAME = 'ds-performance-v2';
+const CACHE_NAME = 'ds-performance-v3';
 const PRECACHE_ASSETS = [
   '/',
   '/manifest.json',
@@ -62,5 +62,52 @@ self.addEventListener('fetch', (event) => {
       .catch(() => {
         return caches.match(event.request);
       })
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Digital Supremacy',
+    body: 'You have a new notification.',
+    url: '/',
+    tag: undefined,
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text();
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icons/icon-192x192.png',
+      badge: '/icons/icon-192x192.png',
+      tag: payload.tag,
+      data: { url: payload.url || '/' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          if (targetUrl !== '/' && 'navigate' in client) {
+            client.navigate(targetUrl);
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
   );
 });

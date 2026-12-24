@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Sparkles, Sliders, Check, ChevronDown } from 'lucide-react';
 
 export type MascotMood = 'coffee' | 'focus' | 'blocked' | 'celebrate';
@@ -27,8 +28,21 @@ export function DynoMascot({
   const [showSpeechBubble, setShowSpeechBubble] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [speechIndex, setSpeechIndex] = useState(0);
+  const [isMounted, setIsMounted] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Track viewport size for safe mobile portal positioning
+  useEffect(() => {
+    setIsMounted(true);
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 640px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   // Load saved preferences from localStorage on mount
   useEffect(() => {
@@ -58,18 +72,25 @@ export function DynoMascot({
     } catch {}
   };
 
-  // Close menu when clicking outside
+  // Close menu when clicking outside (desktop) or pressing Escape
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (!isMobile && containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setShowMenu(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMenu(false);
+    };
     if (showMenu) {
       document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+      window.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        window.removeEventListener('keydown', handleKeyDown);
+      };
     }
-  }, [showMenu]);
+  }, [showMenu, isMobile]);
 
   // Actual mood displayed
   const effectiveMood: MascotMood = moodSetting === 'auto' ? dynamicMood : moodSetting;
@@ -530,7 +551,7 @@ export function DynoMascot({
       {/* ========================================================
           SPEECH BUBBLE (DROPS DOWN BELOW MASCOT TO PREVENT CLIPPING!)
          ======================================================== */}
-      {showSpeechBubble && !showMenu && (
+      {showSpeechBubble && !showMenu && !isMobile && (
         <div
           style={{
             position: 'absolute',
@@ -544,6 +565,9 @@ export function DynoMascot({
             fontSize: size === 'lg' ? '0.86rem' : '0.76rem',
             fontWeight: 700,
             whiteSpace: 'nowrap',
+            maxWidth: 'min(260px, calc(100vw - 2rem))',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
             boxShadow: '0 10px 28px -4px var(--clay-drop-shadow), inset 1px 1px 2px var(--clay-highlight)',
             zIndex: 100,
             pointerEvents: 'none',
@@ -571,127 +595,156 @@ export function DynoMascot({
       {/* ========================================================
           MASCOT SETTINGS & MOOD COMMAND POPOVER
          ======================================================== */}
-      {showMenu && (
-        <div
-          className="glass-panel"
-          style={{
-            position: 'absolute',
-            top: '120%', // Opens safely downwards into visible page area
-            left: 0,
-            width: '290px',
-            padding: '1rem',
-            borderRadius: '20px',
-            boxShadow: 'inset 1.5px 1.5px 3px var(--clay-highlight), 0 20px 45px -8px var(--clay-drop-shadow)',
-            zIndex: 120,
-            background: 'var(--bg-card)',
-            border: '1.5px solid var(--border-active)',
-            animation: 'bubble-pop-in 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-          }}
-        >
-          {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', paddingBottom: '0.45rem', borderBottom: '1px solid var(--border-subtle)' }}>
-            <span style={{ fontSize: '0.84rem', fontWeight: 750, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Sliders size={13} color="var(--accent-theme)" />
-              <span>Mascot Companion Settings</span>
-            </span>
-            <button
-              onClick={() => setShowMenu(false)}
-              style={{ minHeight: '22px', minWidth: '22px', padding: 0, fontSize: '0.75rem', color: 'var(--text-dim)', border: 'none', background: 'transparent' }}
+      {showMenu && (() => {
+        const menuContent = (
+          <>
+            {/* Header */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', paddingBottom: '0.45rem', borderBottom: '1px solid var(--border-subtle)' }}>
+              <span style={{ fontSize: '0.84rem', fontWeight: 750, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Sliders size={13} color="var(--accent-theme)" />
+                <span>Mascot Companion Settings</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMenu(false)}
+                aria-label="Close Mascot Settings"
+                style={{ minHeight: '28px', minWidth: '28px', padding: 0, fontSize: '0.8rem', color: 'var(--text-dim)', border: 'none', background: 'transparent' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Section 1: Choose Mood */}
+            <div style={{ marginBottom: '0.85rem' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
+                Mood &amp; Mode:
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem' }}>
+                {[
+                  { id: 'auto' as MascotMoodSetting, label: 'Auto (Live Flow)', icon: '🔄', desc: 'Syncs with tasks' },
+                  { id: 'coffee' as MascotMoodSetting, label: 'Coffee & Chill', icon: '☕', desc: 'Sipping steam' },
+                  { id: 'focus' as MascotMoodSetting, label: 'Deep Focus', icon: '🎧', desc: '120 BPM beats' },
+                  { id: 'blocked' as MascotMoodSetting, label: 'Blocked Alert', icon: '🚧', desc: 'Beacon flasher' },
+                  { id: 'celebrate' as MascotMoodSetting, label: 'Daily Victory', icon: '🌴', desc: 'Shades & stars' },
+                ].map((m) => {
+                  const isSelected = moodSetting === m.id;
+                  return (
+                    <button
+                      type="button"
+                      key={m.id}
+                      onClick={() => handleSelectMood(m.id)}
+                      style={{
+                        padding: '0.4rem 0.55rem',
+                        minHeight: '38px',
+                        borderRadius: '11px',
+                        background: isSelected ? 'var(--support-pill)' : 'transparent',
+                        border: isSelected ? '1.5px solid var(--accent-theme)' : '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: '0.76rem',
+                        fontWeight: isSelected ? 750 : 550,
+                        color: isSelected ? 'var(--accent-theme)' : 'var(--text-main)',
+                        gridColumn: m.id === 'auto' ? 'span 2' : 'auto',
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+                        <span>{m.icon}</span>
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.label}</span>
+                      </span>
+                      {isSelected && <Check size={12} color="var(--accent-theme)" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Section 2: Choose Mascot Character */}
+            <div>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
+                Mascot Character Avatar:
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem' }}>
+                {[
+                  { id: 'dyno' as MascotCharacter, label: 'Dyno', sub: 'Mint Dragon', emoji: '🦖' },
+                  { id: 'foxy' as MascotCharacter, label: 'Foxy', sub: 'Cyber Fox', emoji: '🦊' },
+                  { id: 'gizmo' as MascotCharacter, label: 'Gizmo', sub: 'Tech Bot', emoji: '🤖' },
+                  { id: 'mochi' as MascotCharacter, label: 'Mochi', sub: 'Pastel Kitty', emoji: '🐱' },
+                ].map((char) => {
+                  const isSelected = character === char.id;
+                  return (
+                    <button
+                      type="button"
+                      key={char.id}
+                      onClick={() => handleSelectCharacter(char.id)}
+                      style={{
+                        padding: '0.45rem 0.6rem',
+                        minHeight: '42px',
+                        borderRadius: '11px',
+                        background: isSelected ? 'var(--support-pill)' : 'transparent',
+                        border: isSelected ? '1.5px solid var(--accent-theme)' : '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span style={{ fontSize: '1.2rem' }}>{char.emoji}</span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.78rem', fontWeight: isSelected ? 800 : 650, color: isSelected ? 'var(--accent-theme)' : 'var(--text-main)' }}>
+                          {char.label}
+                        </div>
+                        <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+                          {char.sub}
+                        </div>
+                      </div>
+                      {isSelected && <Check size={12} color="var(--accent-theme)" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        );
+
+        if (isMobile && isMounted) {
+          return createPortal(
+            <div
+              className="mobile-popover-overlay"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setShowMenu(false);
+              }}
             >
-              ✕
-            </button>
-          </div>
+              <div className="mobile-popover-card" onClick={(e) => e.stopPropagation()}>
+                {menuContent}
+              </div>
+            </div>,
+            document.body
+          );
+        }
 
-          {/* Section 1: Choose Mood */}
-          <div style={{ marginBottom: '0.85rem' }}>
-            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
-              Mood &amp; Mode:
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem' }}>
-              {[
-                { id: 'auto' as MascotMoodSetting, label: 'Auto (Live Flow)', icon: '🔄', desc: 'Syncs with tasks' },
-                { id: 'coffee' as MascotMoodSetting, label: 'Coffee & Chill', icon: '☕', desc: 'Sipping steam' },
-                { id: 'focus' as MascotMoodSetting, label: 'Deep Focus', icon: '🎧', desc: '120 BPM beats' },
-                { id: 'blocked' as MascotMoodSetting, label: 'Blocked Alert', icon: '🚧', desc: 'Beacon flasher' },
-                { id: 'celebrate' as MascotMoodSetting, label: 'Daily Victory', icon: '🌴', desc: 'Shades & stars' },
-              ].map((m) => {
-                const isSelected = moodSetting === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    onClick={() => handleSelectMood(m.id)}
-                    style={{
-                      padding: '0.4rem 0.55rem',
-                      minHeight: '34px',
-                      borderRadius: '11px',
-                      background: isSelected ? 'var(--support-pill)' : 'transparent',
-                      border: isSelected ? '1.5px solid var(--accent-theme)' : '1px solid var(--border-subtle)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      fontSize: '0.76rem',
-                      fontWeight: isSelected ? 750 : 550,
-                      color: isSelected ? 'var(--accent-theme)' : 'var(--text-main)',
-                      gridColumn: m.id === 'auto' ? 'span 2' : 'auto',
-                    }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <span>{m.icon}</span>
-                      <span>{m.label}</span>
-                    </span>
-                    {isSelected && <Check size={12} color="var(--accent-theme)" />}
-                  </button>
-                );
-              })}
-            </div>
+        return (
+          <div
+            className="glass-panel"
+            style={{
+              position: 'absolute',
+              top: '120%', // Opens safely downwards into visible page area
+              left: 0,
+              width: '290px',
+              maxWidth: 'calc(100vw - 1.5rem)',
+              padding: '1rem',
+              borderRadius: '20px',
+              boxShadow: 'inset 1.5px 1.5px 3px var(--clay-highlight), 0 20px 45px -8px var(--clay-drop-shadow)',
+              zIndex: 120,
+              background: 'var(--bg-card)',
+              border: '1.5px solid var(--border-active)',
+              animation: 'bubble-pop-in 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+            }}
+          >
+            {menuContent}
           </div>
-
-          {/* Section 2: Choose Mascot Character */}
-          <div>
-            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
-              Mascot Character Avatar:
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem' }}>
-              {[
-                { id: 'dyno' as MascotCharacter, label: 'Dyno', sub: 'Mint Dragon', emoji: '🦖' },
-                { id: 'foxy' as MascotCharacter, label: 'Foxy', sub: 'Cyber Fox', emoji: '🦊' },
-                { id: 'gizmo' as MascotCharacter, label: 'Gizmo', sub: 'Tech Bot', emoji: '🤖' },
-                { id: 'mochi' as MascotCharacter, label: 'Mochi', sub: 'Pastel Kitty', emoji: '🐱' },
-              ].map((char) => {
-                const isSelected = character === char.id;
-                return (
-                  <button
-                    key={char.id}
-                    onClick={() => handleSelectCharacter(char.id)}
-                    style={{
-                      padding: '0.45rem 0.6rem',
-                      minHeight: '38px',
-                      borderRadius: '11px',
-                      background: isSelected ? 'var(--support-pill)' : 'transparent',
-                      border: isSelected ? '1.5px solid var(--accent-theme)' : '1px solid var(--border-subtle)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <span style={{ fontSize: '1.2rem' }}>{char.emoji}</span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '0.78rem', fontWeight: isSelected ? 800 : 650, color: isSelected ? 'var(--accent-theme)' : 'var(--text-main)' }}>
-                        {char.label}
-                      </div>
-                      <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
-                        {char.sub}
-                      </div>
-                    </div>
-                    {isSelected && <Check size={12} color="var(--accent-theme)" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
