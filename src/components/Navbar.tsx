@@ -74,12 +74,13 @@ export function Navbar({
   const [isMounted, setIsMounted] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [notifOpenedAt, setNotifOpenedAt] = useState(0);
+  const [notifAlignLeft, setNotifAlignLeft] = useState(false);
   const notifRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setIsMounted(true);
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(max-width: 640px)');
+    const mq = window.matchMedia('(max-width: 768px)');
     const update = () => setIsMobile(mq.matches);
     update();
     mq.addEventListener('change', update);
@@ -87,7 +88,7 @@ export function Navbar({
   }, []);
 
   useEffect(() => {
-    if (!showNotifications || isMobile) return;
+    if (!showNotifications || isMobile || notifAlignLeft) return;
     const handleOutside = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setShowNotifications(false);
@@ -95,7 +96,7 @@ export function Navbar({
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, [showNotifications, isMobile]);
+  }, [showNotifications, isMobile, notifAlignLeft]);
 
   const formatTimeAgo = (iso?: string) => {
     if (!iso || !notifOpenedAt) return '';
@@ -279,7 +280,7 @@ export function Navbar({
         </div>
 
         {/* Right Action Cluster */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginLeft: 'auto' }}>
           
           {/* Quick 4-Theme Segmented Switcher (Clay Pastel Worlds - Desktop) */}
           <div
@@ -387,7 +388,13 @@ export function Navbar({
               onClick={() => {
                 setShowNotifications((prev) => {
                   const next = !prev;
-                  if (next) setNotifOpenedAt(Date.now());
+                  if (next) {
+                    setNotifOpenedAt(Date.now());
+                    if (notifRef.current) {
+                      const rect = notifRef.current.getBoundingClientRect();
+                      setNotifAlignLeft(rect.right < 336);
+                    }
+                  }
                   return next;
                 });
                 setShowUserMenu(false);
@@ -455,7 +462,7 @@ export function Navbar({
                           Mark all read
                         </button>
                       )}
-                      {isMobile && (
+                      {(isMobile || notifAlignLeft) && (
                         <button
                           type="button"
                           onClick={() => setShowNotifications(false)}
@@ -539,7 +546,7 @@ export function Navbar({
                 </>
               );
 
-              if (isMobile && isMounted) {
+              if ((isMobile || notifAlignLeft) && isMounted) {
                 return createPortal(
                   <div
                     className="mobile-popover-overlay"

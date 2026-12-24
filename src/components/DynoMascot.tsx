@@ -37,7 +37,7 @@ export function DynoMascot({
   useEffect(() => {
     setIsMounted(true);
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(max-width: 640px)');
+    const mq = window.matchMedia('(max-width: 768px)');
     const update = () => setIsMobile(mq.matches);
     update();
     mq.addEventListener('change', update);
