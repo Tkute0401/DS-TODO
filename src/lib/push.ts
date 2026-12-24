@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import { setVapidDetails, sendNotification } from 'web-push';
 import type { PushSubscriptionRecord } from '@/types';
 
 export interface WebPushPayload {
@@ -17,7 +17,7 @@ function ensureVapidConfigured(): boolean {
   const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:admin@digitalsupremacy.in';
 
   if (!publicKey || !privateKey) return false;
-  webpush.setVapidDetails(subject, publicKey, privateKey);
+  setVapidDetails(subject, publicKey, privateKey);
   vapidConfigured = true;
   return true;
 }
@@ -43,7 +43,7 @@ export async function dispatchWebPush(
   await Promise.allSettled(
     subscriptions.map(async (sub) => {
       try {
-        await webpush.sendNotification(
+        await sendNotification(
           {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },

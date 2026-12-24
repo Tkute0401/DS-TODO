@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 
-export const runtime = 'nodejs';
-
 export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user) {
